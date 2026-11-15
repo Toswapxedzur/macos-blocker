@@ -6,7 +6,7 @@ cd "$script_dir"
 
 delivery_checkout="$(git config --get vault.deliveryCheckout 2>/dev/null || true)"
 if [[ -n "$delivery_checkout" ]]; then
-  echo "Laptop Mac Vault development launch is retired. Build and test on Mini2." >&2
+  echo "Laptop Mac Vault development launch is retired. Build and test on available Mini1 or Mini2." >&2
   exit 1
 fi
 

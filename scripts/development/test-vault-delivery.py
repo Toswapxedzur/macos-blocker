@@ -97,7 +97,7 @@ class DeliveryTests(unittest.TestCase):
             "node":home + "/.local/node/bin/node", "playwrightModule":home + "/agentic-tooling-test-env/lib/python3.14/site-packages/playwright/driver/package/index.mjs",
             "browser":home + "/chrome-testing/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"}}
 
-    def test_selected_account_routes_export_and_all_checks_and_records_exact_identity(self):
+    def check_selected_host_routes_export_and_all_checks_and_records_exact_identity(self, host):
         prefix = "/Users/test/pinned runtime/install"
         identity = self.remote_fixture()
         identity["uiRuntime"] = {"node":"/Users/john.zhu/.local/node/bin/node",
@@ -113,12 +113,12 @@ class DeliveryTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stdout=json.dumps(identity))
             return original_run(command, **kwargs)
         with patch.object(delivery.subprocess, "run", side_effect=run):
-            delivery.verify(self.common, "mini2", prefix, "john.zhu.alt1",
+            delivery.verify(self.common, host, prefix, "john.zhu.alt1",
                             identity["uiRuntime"]["node"], identity["uiRuntime"]["playwrightModule"], identity["uiRuntime"]["browser"], jobs=2)
         self.assertEqual(len(remote), 7)  # preflight, archive, five checks
         scripts = []
         for command, _ in remote:
-            self.assertEqual(command[:2], ["ssh", "mini2"])
+            self.assertEqual(command[:2], ["ssh", host])
             selected = shlex.split(command[2])
             self.assertEqual(len(selected),8)
             self.assertEqual(selected[:7], ["/usr/bin/sudo", "-n", "-H", "-u", "john.zhu.alt1", "/bin/sh", "-c"])
@@ -134,7 +134,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn('UI_PLAYWRIGHT_MODULE=', scripts[5])
         self.assertIn('UI_BROWSER_EXECUTABLE=', scripts[5])
         verified = delivery.read_state(self.common)["verified"]
-        self.assertEqual(verified["host"], "mini2")
+        self.assertEqual(verified["host"], host)
         self.assertEqual(verified["account"], "john.zhu.alt1")
         self.assertEqual(verified["uid"], 503)
         self.assertEqual(verified["home"], identity["home"])
@@ -145,6 +145,12 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(verified["jobs"],2)
         self.assertIn(" -j 2",verified["checks"][2])
         self.assertTrue(all(" -j " not in command for index,command in enumerate(verified["checks"]) if index != 2))
+
+    def test_selected_mini1_routes_export_checks_and_receipt(self):
+        self.check_selected_host_routes_export_and_all_checks_and_records_exact_identity("mini")
+
+    def test_selected_mini2_routes_export_checks_and_receipt(self):
+        self.check_selected_host_routes_export_and_all_checks_and_records_exact_identity("mini2")
 
     def test_default_mini2_preserves_home_runtime_defaults(self):
         identity = self.remote_fixture("john.zhu", 501, "/Users/john.zhu")
@@ -185,7 +191,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual((self.common/'vault-delivery.json').read_bytes(),original)
 
     def test_invalid_account_and_host_are_refused_before_ssh(self):
-        for host, account in [("mini1","john.zhu.alt1"),("mini2","root"),("mini2","-u root"),
+        for host, account in [("laptop","john.zhu.alt1"),("mini2","root"),("mini2","-u root"),
                               ("mini2","john;echo x"),("unreviewed-host",None)]:
             with self.subTest(host=host,account=account), patch.object(delivery.subprocess,"run") as remote:
                 with self.assertRaisesRegex(RuntimeError, "account|host|Mini2"):

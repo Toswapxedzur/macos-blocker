@@ -358,7 +358,7 @@ def reconcile_history(common, source, old, new):
         raise RuntimeError("Remote base changed during reconciliation; no adoption receipt written.")
     record["stage"] = "adopted"
     write_state(common, state)
-    print(f"Reconciled {old} -> {new}; integrated {candidate}. Original receipt and old refs preserved. Verify on Mini2, then push normally.")
+    print(f"Reconciled {old} -> {new}; integrated {candidate}. Original receipt and old refs preserved. Verify on the selected available Mini, then push normally.")
 
 
 def git(root, *args):
@@ -432,17 +432,17 @@ def integrate(common, source):
         if old_exclusive.intersection(git(ROOT, "rev-list", sha, "^" + base).splitlines()):
             raise RuntimeError("Integration would bring discarded old history into the rewritten lineage.")
     subprocess.run(["git", "-C", str(ROOT), "merge", "--no-edit", sha], check=True)
-    print(f"Integrated {sha}; verify the combined commit on Mini2 before pushing.")
+    print(f"Integrated {sha}; verify the combined commit on an available suitable Mini before pushing.")
 
 
 def remote_command(host, account, script):
-    if host != "mini2":
-        raise RuntimeError("Vault development verification is restricted to Mini2.")
+    if host not in ("mini", "mini2"):
+        raise RuntimeError("Verification host must be mini (Mini1) or mini2 (Mini2).")
     if account is not None:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", account) or account == "root":
-            raise RuntimeError("Selected account must be a nonroot Mini2 account name.")
+            raise RuntimeError("Selected account must be a nonroot test-host account name.")
         script = shlex.join(["/usr/bin/sudo", "-n", "-H", "-u", account, "/bin/sh", "-c", script])
-    return ["ssh", "mini2", script]
+    return ["ssh", host, script]
 
 
 def guarded_remote_script(guard, operation):
@@ -507,8 +507,8 @@ def export_archive(sha):
 
 def verify(common, host="mini2", runtime_prefix=None, account=None, node_executable=None,
            playwright_module=None, browser_executable=None, jobs=None):
-    if host != "mini2":
-        raise RuntimeError("Vault development verification is restricted to Mini2.")
+    if host not in ("mini", "mini2"):
+        raise RuntimeError("Verification host must be mini (Mini1) or mini2 (Mini2).")
     if jobs is not None and (type(jobs) is not int or jobs < 1):
         raise RuntimeError("Verification jobs must be a positive integer.")
     clean(ROOT)
@@ -579,7 +579,7 @@ def verify(common, host="mini2", runtime_prefix=None, account=None, node_executa
 
 
 def launch(common, check_only):
-    raise RuntimeError("Laptop Mac Vault development launch is retired. Build and test on Mini2.")
+    raise RuntimeError("Laptop Mac Vault development launch is retired. Build and test on available Mini1 or Mini2.")
 
 
 def main():
@@ -589,10 +589,10 @@ def main():
     merge = commands.add_parser("integrate")
     merge.add_argument("--source", required=True)
     verification = commands.add_parser("verify")
-    verification.add_argument("--host", choices=["mini2"], default="mini2")
+    verification.add_argument("--host", choices=["mini", "mini2"], default="mini2", help="Select an available suitable Mini: mini is Mini1; mini2 is Mini2")
     verification.add_argument("--runtime-prefix", help="Absolute pinned llama runtime prefix on the selected test host")
     verification.add_argument("--jobs", type=int, help="Optional positive Swift build job count; default retains Swift's existing behavior")
-    verification.add_argument("--account", help="Optional Mini2 account selected through existing SSH and noninteractive sudo")
+    verification.add_argument("--account", help="Optional test-host account selected through existing SSH and noninteractive sudo")
     verification.add_argument("--node-executable", help="Absolute Node executable readable/executable by the selected remote account")
     verification.add_argument("--playwright-module", help="Absolute existing Playwright JS module readable by the selected remote account")
     verification.add_argument("--browser-executable", help="Absolute existing browser executable readable/executable by the selected remote account")
