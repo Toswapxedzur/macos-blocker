@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "Nach unten",
   "classifier.navigation.dragReorder": "Zum Sortieren ziehen",
   "classifier.createType.title": "Neue Klassifizierungsgruppe",
-  "classifier.createType.copy": "Eine Gruppe taggt ihre Plattformen mit einem eigenen Tagbaum; jede Plattform gehört zu genau einer Gruppe. Wähle die Plattformen jetzt aus – nach dem Erstellen sind sie unveränderlich. Die Gruppe startet mit ausgewogenen Modelleinstellungen und ohne Tagging-Anweisungen.",
+  "classifier.createType.copy": "Jede Gruppe hat ihren eigenen Tagbaum. Wähle jetzt beliebige Plattformen und Inhaltsarten aus oder lasse sie abgewählt und füge sie später hinzu. Eine Plattform kann jeweils nur zu einer Gruppe gehören.",
   "classifier.createType.platformLabel": "Plattformen",
   "classifier.createType.platformRequired": "Wähle mindestens eine Plattform aus.",
   "classifier.createType.nameLabel": "Gruppenname",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "in {name}",
   "classifier.bridge.platformsFixed": "Plattformen werden beim Erstellen der Gruppe festgelegt.",
   "classifier.common.cancel": "Abbrechen",
-  "classifier.bridge.noApplicablePlatform": "Plattform auswählen",
+  "classifier.bridge.noApplicablePlatform": "Keine Plattformen",
   "classifier.bridge.platformDataBound": "Plattformdatenanbieter: {profile}",
   "classifier.bridge.platformDataMissingKey": "Für {platform} ist auf diesem Gerät kein API-Schlüssel eingerichtet.",
   "classifier.bridge.recordingOff": "Die Aufzeichnung ist für diese Plattform ausgeschaltet (Activity → Recording); daher werden keine Tags vergeben.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · Schwacher Hinweis",
   "classifier.tagging.confidence.3": "3 · Plausible Schlussfolgerung",
   "classifier.tagging.confidence.4": "4 · Starke Unterstützung",
-  "classifier.tagging.confidence.5": "5 · Ausdrückliche oder entscheidende Unterstützung"
+  "classifier.tagging.confidence.5": "5 · Ausdrückliche oder entscheidende Unterstützung",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT begrenzt vorübergehend die Anfragerate. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "Das ChatGPT-Tarifkontingent ist nicht verfügbar oder ausgeschöpft. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "Melden Sie sich erneut bei ChatGPT an. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT hat den Kontozugriff für diese Anfrage verweigert. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT hat diese Anfrage abgelehnt. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT ist vorübergehend nicht verfügbar. ({details})",
+  "classifier.cloud.recoveryHint": "Noch nicht gesendete Anfragen werden automatisch wieder aufgenommen. Nach fehlerhaft formatierten Antworten wird erst erneut versucht, wenn das Video wieder erscheint. „Erneut versuchen“ gibt andere Fehler für das Wiedererscheinen frei, ohne gespeicherte Videos erneut abzuarbeiten."
 }

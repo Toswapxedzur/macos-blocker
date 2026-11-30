@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "下移",
   "classifier.navigation.dragReorder": "拖动以重新排序",
   "classifier.createType.title": "新建分类器组",
-  "classifier.createType.copy": "组使用自己的标签树为平台添加标签；每个平台只能属于一个组。请现在选择平台，创建后无法更改。初始模型设置为“均衡”，且不含标记说明。",
+  "classifier.createType.copy": "每个组都有自己的标签树。你可以现在选择任意平台和内容类型，也可以暂不选择，稍后再添加。每个平台同一时间只能属于一个组。",
   "classifier.createType.platformLabel": "平台",
   "classifier.createType.platformRequired": "至少选择一个平台。",
   "classifier.createType.nameLabel": "组名",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "属于 {name}",
   "classifier.bridge.platformsFixed": "创建组时平台即固定。",
   "classifier.common.cancel": "取消",
-  "classifier.bridge.noApplicablePlatform": "选择平台",
+  "classifier.bridge.noApplicablePlatform": "无平台",
   "classifier.bridge.platformDataBound": "平台数据服务提供商：{profile}",
   "classifier.bridge.platformDataMissingKey": "此设备未配置 {platform} API 密钥。",
   "classifier.bridge.recordingOff": "此平台的记录已关闭（活动记录 → 记录），因此不会添加标签。",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · 线索较弱",
   "classifier.tagging.confidence.3": "3 · 合理推断",
   "classifier.tagging.confidence.4": "4 · 有力支持",
-  "classifier.tagging.confidence.5": "5 · 明确或决定性支持"
+  "classifier.tagging.confidence.5": "5 · 明确或决定性支持",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT 暂时限制了请求频率。({details})",
+  "classifier.notice.chatGPTUsageLimit": "ChatGPT 套餐用量暂不可用或已达到上限。({details})",
+  "classifier.notice.chatGPTSignInRequired": "请重新登录 ChatGPT。({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT 拒绝了此请求的账户访问权限。({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT 拒绝了此请求。({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT 暂时不可用。({details})",
+  "classifier.cloud.recoveryHint": "尚未发送的请求会自动恢复。收到格式无效的回答后，只有当视频再次出现时才会重试。点击重试会允许其他失败请求在对应视频再次出现时重试，不会重新处理所有已保存的视频。"
 }

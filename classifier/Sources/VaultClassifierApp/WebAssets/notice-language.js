@@ -38,6 +38,12 @@
   "this setting": "notice.field.32"
 };
   const templates = [
+  {"translationKey": "notice.chatGPTRateLimited", "template": "ChatGPT is temporarily rate limited. ({details})"},
+  {"translationKey": "notice.chatGPTUsageLimit", "template": "ChatGPT plan usage is unavailable or has reached its limit. ({details})"},
+  {"translationKey": "notice.chatGPTSignInRequired", "template": "Sign in to ChatGPT again. ({details})"},
+  {"translationKey": "notice.chatGPTAccessDenied", "template": "ChatGPT denied account access for this request. ({details})"},
+  {"translationKey": "notice.chatGPTRequestRejected", "template": "ChatGPT rejected this request. ({details})"},
+  {"translationKey": "notice.chatGPTServiceUnavailable", "template": "ChatGPT is temporarily unavailable. ({details})"},
   {
     "translationKey": "notice.contracts.1",
     "template": "Missing required field: {field}."

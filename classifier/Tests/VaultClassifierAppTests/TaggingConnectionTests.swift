@@ -80,14 +80,12 @@ final class TaggingConnectionTests: XCTestCase {
             XCTAssertEqual(vm.localState?.workspaceCatalog.providerProfiles, [first, second])
         }
     }
-    func testRetryPoliciesPersistSeparatelyForEachConnection() throws {
+    func testAPIKeyRetryPolicyPersistsWithoutChangingRetiredSubscriptionSetting() throws {
         let vm = try model()
-        _ = vm.performWebAction("saveChatGPTRetryPolicy", data: ["retryIntervalSeconds": "90", "retryMaximumAttempts": "2"])
-        XCTAssertNil(vm.issue)
         _ = vm.performWebAction("saveTaggingRetryPolicy", data: ["type": "gemini", "retryIntervalSeconds": "120", "retryMaximumAttempts": "4"])
         XCTAssertNil(vm.issue)
         let state = try XCTUnwrap(vm.localState)
-        XCTAssertEqual(state.settings.chatGPTRetryPolicy, .init(intervalSeconds: 90, maximumAttempts: 2))
+        XCTAssertEqual(state.settings.chatGPTRetryPolicy, .init())
         XCTAssertEqual(state.workspaceCatalog.providerProfiles.first { $0.type == .gemini }?.taggingRetryPolicy,
             .init(intervalSeconds: 120, maximumAttempts: 4))
         XCTAssertNil(state.workspaceCatalog.providerProfiles.first { $0.type == .openAI })

@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "নিচে নিন",
   "classifier.navigation.dragReorder": "ক্রম বদলাতে টেনে নিন",
   "classifier.createType.title": "নতুন শ্রেণিবিন্যাসকারী গ্রুপ",
-  "classifier.createType.copy": "একটি গ্রুপ তার নিজস্ব ট্যাগ ট্রি দিয়ে প্ল্যাটফর্মের কনটেন্টে ট্যাগ দেয়; একটি প্ল্যাটফর্ম একটিমাত্র গ্রুপে থাকতে পারে। এখন প্ল্যাটফর্ম বেছে নিন—তৈরির পর বদলানো যাবে না। শুরুতে থাকবে ভারসাম্যপূর্ণ মডেল সেটিংস, কোনো ট্যাগিং নির্দেশনা নয়।",
+  "classifier.createType.copy": "প্রতিটি গ্রুপের নিজস্ব ট্যাগ ট্রি আছে। এখন যেকোনো প্ল্যাটফর্ম ও কনটেন্টের ধরন বেছে নিন, অথবা সেগুলো অনির্বাচিত রেখে পরে যোগ করুন। একটি প্ল্যাটফর্ম এক সময়ে কেবল একটি গ্রুপে থাকতে পারে।",
   "classifier.createType.platformLabel": "প্ল্যাটফর্ম",
   "classifier.createType.platformRequired": "অন্তত একটি প্ল্যাটফর্ম বেছে নিন।",
   "classifier.createType.nameLabel": "গ্রুপের নাম",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "{name}-এ",
   "classifier.bridge.platformsFixed": "গ্রুপ তৈরির সময় প্ল্যাটফর্ম স্থির হয়।",
   "classifier.common.cancel": "বাতিল",
-  "classifier.bridge.noApplicablePlatform": "একটি প্ল্যাটফর্ম বাছুন",
+  "classifier.bridge.noApplicablePlatform": "কোনো প্ল্যাটফর্ম নেই",
   "classifier.bridge.platformDataBound": "প্ল্যাটফর্ম ডেটা প্রদানকারী: {profile}",
   "classifier.bridge.platformDataMissingKey": "এই ডিভাইসে {platform} API কী কনফিগার করা নেই।",
   "classifier.bridge.recordingOff": "এই প্ল্যাটফর্মের রেকর্ডিং বন্ধ (কার্যকলাপ → Recording), তাই ট্যাগ দেওয়া হবে না।",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · দুর্বল ইঙ্গিত",
   "classifier.tagging.confidence.3": "3 · সম্ভাব্য অনুমান",
   "classifier.tagging.confidence.4": "4 · শক্ত সমর্থন",
-  "classifier.tagging.confidence.5": "5 · স্পষ্ট বা নির্ণায়ক সমর্থন"
+  "classifier.tagging.confidence.5": "5 · স্পষ্ট বা নির্ণায়ক সমর্থন",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT-এ অনুরোধের হার সাময়িকভাবে সীমিত করা হয়েছে। ({details})",
+  "classifier.notice.chatGPTUsageLimit": "ChatGPT প্ল্যানের ব্যবহার উপলব্ধ নয় বা তার সীমায় পৌঁছেছে। ({details})",
+  "classifier.notice.chatGPTSignInRequired": "ChatGPT-এ আবার সাইন ইন করুন। ({details})",
+  "classifier.notice.chatGPTAccessDenied": "এই অনুরোধের জন্য ChatGPT অ্যাকাউন্টের প্রবেশাধিকার প্রত্যাখ্যান করেছে। ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT এই অনুরোধ প্রত্যাখ্যান করেছে। ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT সাময়িকভাবে উপলব্ধ নয়। ({details})",
+  "classifier.cloud.recoveryHint": "যে অনুরোধগুলো পাঠানো হয়নি, সেগুলো স্বয়ংক্রিয়ভাবে আবার চালু হয়। উত্তরের বিন্যাস অবৈধ হলে ভিডিওটি আবার দেখা দিলে পুনরায় চেষ্টা করা হয়। আবার চেষ্টা করুন বেছে নিলে সংরক্ষিত ভিডিওগুলো একসঙ্গে পুনরায় প্রক্রিয়া না করে, অন্য ব্যর্থ অনুরোধের ভিডিও আবার দেখা দিলে চেষ্টা করা হয়।"
 }

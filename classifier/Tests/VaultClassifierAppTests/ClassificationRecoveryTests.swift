@@ -1,0 +1,536 @@
+import Foundation
+import XCTest
+import VaultClassifierCore
+import VaultClassifierBridge
+import VaultClassifierResearch
+@testable import VaultClassifierApp
+
+private actor RecoveryFixtureEngine: BatchClassificationEngine {
+    nonisolated let modelVersion = "recovery-fixture/v1"
+    private var failure: (any Error)?
+    private var empty: Bool
+    private(set) var calls = 0
+    private let firstEntered: XCTestExpectation?
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(failure: (any Error)? = nil, empty: Bool = false, firstEntered: XCTestExpectation? = nil) {
+        self.failure = failure
+        self.empty = empty
+        self.firstEntered = firstEntered
+    }
+    func setFailure(_ error: (any Error)?) { failure = error }
+    func release() { continuation?.resume(); continuation = nil }
+    func classify(_ request: LLMClassificationRequest) async throws -> LLMClassificationResult {
+        try await classifyBatch([request])[0]
+    }
+    func classifyBatch(_ requests: [LLMClassificationRequest]) async throws -> [LLMClassificationResult] {
+        calls += requests.count
+        if calls == 1, let firstEntered {
+            await withCheckedContinuation { continuation = $0; firstEntered.fulfill() }
+        }
+        if let failure { throw failure }
+        return requests.map { _ in empty ? .init(tags: []) : .init(tags: [.init(name: "Games", confidence: 5)]) }
+    }
+}
+
+@MainActor
+private final class RecoveryFixtureHub: SharedHubConnection {
+    var onRequest: ((SharedHubClient.Request) -> SharedHubClient.Reply)?
+    var onStateChange: (() -> Void)?
+    var items: [NativeVideoTagsBatchResponseItem] = []
+    var onUpdate: ((NativeVideoTagsBatchResponseItem) -> Void)?
+    func disconnect() {}
+    func broadcast(operation: String, body: Any) {
+        guard operation == SharedBrowserBridgeOperation.videoTagsUpdatedBroadcast,
+              let data = try? JSONSerialization.data(withJSONObject: body),
+              let broadcast = try? JSONDecoder().decode(NativeVideoTagsBroadcast.self, from: data) else { return }
+        for item in broadcast.items { items.append(item); onUpdate?(item) }
+    }
+}
+
+/// Uses the actual bridge/coordinator/coalescer with injected transport outcomes.
+/// No account, network, model, GUI, or production state is touched.
+@MainActor
+final class ClassificationRecoveryTests: XCTestCase {
+    private var directory: URL!
+    private var models: [VaultClassifierViewModel] = []
+    private let item = NativeVideoTagsBatchItem(entryID: "youtube:video:recover0001",
+        creatorID: "youtube:handle:@fixture", title: "Games recovery")
+    private let unseen = NativeVideoTagsBatchItem(entryID: "youtube:video:unseen00001",
+        creatorID: "youtube:handle:@fixture", title: "Games unseen")
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("vault-recovery-\(UUID().uuidString)")
+    }
+    override func tearDown() async throws {
+        for model in models { await model.shutdown() }
+        models.removeAll()
+        LocalStateFile.flushAllPendingWrites()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func makeModel(_ engine: RecoveryFixtureEngine, location: URL? = nil) throws -> (VaultClassifierViewModel, RecoveryFixtureHub) {
+        let model = try VaultClassifierViewModel(headlessVaultDirectory: location ?? directory)
+        models.append(model)
+        let coordinator = try XCTUnwrap(model.coordinator)
+        if !coordinator.hasClassifierTypes(platformID: "youtube") {
+            var catalog = WorkspaceCatalog.starter()
+            let tree = TagTreeAsset(id: "recovery-tree", name: "Topics", nodes: [.init(id: "games", name: "Games")])
+            catalog.trees.append(tree)
+            let dataset = try XCTUnwrap(catalog.datasets.first)
+            catalog.classifierTypes.append(.init(id: "recovery-type", name: "YouTube", treeID: tree.id,
+                treeRevision: tree.revision, datasetID: dataset.id, datasetRevision: dataset.revision,
+                applicablePlatformIDs: ["youtube"], chatGPT: .init(accountID: "fixture", model: "fixture")))
+            try coordinator.updateWorkspaceCatalog(catalog)
+            for item in [item, unseen] {
+                try coordinator.collectPlatformEntry(.init(platform: "youtube", entryID: item.entryID,
+                    sourceID: item.creatorID, surface: .feed, evidence: .init(title: item.title)))
+            }
+        }
+        coordinator.setFixtureEngine(engine)
+        let hub = RecoveryFixtureHub()
+        model.sharedHubClient = hub
+        model.refreshLocalState()
+        return (model, hub)
+    }
+
+    private var key: String { VaultClassifierViewModel.inFlightKey("youtube", item.entryID) }
+    private func neverDispatched(retryAt: Date? = nil) -> ChatGPTClassificationFailure {
+        .init(underlying: URLError(.notConnectedToInternet), dispatched: false, retryAt: retryAt)
+    }
+    private func malformed() -> ChatGPTClassificationFailure {
+        .init(underlying: CloudClassificationError.invalidOutput, dispatched: true)
+    }
+    private func pull(_ model: VaultClassifierViewModel, _ value: NativeVideoTagsBatchItem? = nil,
+                      newAppearance: Bool = false) throws -> NativeVideoTagsResponse {
+        let value = value ?? item
+        let request = NativeVideoTagsRequest(platformID: "youtube", entryID: value.entryID,
+            creatorID: value.creatorID, title: value.title, summary: value.summary, text: value.text,
+            entryType: value.entryType, newAppearance: newAppearance)
+        let reply = model.handleSharedHubRequest(.init(sourcePeerID: "fixture-browser", requestID: UUID().uuidString,
+            operation: .videoTags, bodyData: try JSONEncoder().encode(request)))
+        XCTAssertNil(reply.error)
+        return try JSONDecoder().decode(NativeVideoTagsResponse.self,
+            from: JSONSerialization.data(withJSONObject: XCTUnwrap(reply.body)))
+    }
+    private func awaitDrain(_ model: VaultClassifierViewModel, perform action: () throws -> Void) async throws {
+        let idle = expectation(description: "Classification queue settled")
+        model.classificationCoalescer.onIdle = { idle.fulfill() }
+        try action()
+        await fulfillment(of: [idle], timeout: 3)
+        model.classificationCoalescer.onIdle = nil
+    }
+
+    func testUndispatchedObservedItemRecoversOnSharedTimerWithoutNewAppearance() async throws {
+        let engine = RecoveryFixtureEngine(failure: neverDispatched())
+        let (model, hub) = try makeModel(engine)
+        try await awaitDrain(model) { XCTAssertTrue(try pull(model, newAppearance: true).pending) }
+        XCTAssertEqual(model.pendingCloudClassifications.count, 1)
+        XCTAssertTrue(hub.items.last?.pending == true)
+        XCTAssertNil(hub.items.last?.failureCode)
+        XCTAssertNotNil(model.classificationRecoveryTask)
+        XCTAssertNotNil(model.issue)
+        let recovered = expectation(description: "Timer pushes the eventual tags")
+        hub.onUpdate = { result in
+            if !result.pending && result.tags.map(\.id) == ["games"] { recovered.fulfill() }
+        }
+        await engine.setFailure(nil)
+        await fulfillment(of: [recovered], timeout: 4)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 2)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertNil(model.classificationRecoveryTask)
+        XCTAssertNil(model.failedCloudClassifications[key])
+        XCTAssertNil(model.issue)
+        XCTAssertNil(model.classificationIssueOwner)
+    }
+
+    func testPredispatchRecoveryUsesCappedBackoffWithoutAttemptLimitOrPollingDuplicates() async throws {
+        let engine = RecoveryFixtureEngine(failure: neverDispatched())
+        let (model, _) = try makeModel(engine)
+        try await awaitDrain(model) { _ = try pull(model) }
+        var expectedCalls = 1
+        for delay in [2.0, 5, 10, 30, 60, 60, 60] {
+            let pending = try XCTUnwrap(model.pendingCloudClassifications[key])
+            let deadline = try XCTUnwrap(pending.nextAttemptAt)
+            XCTAssertEqual(deadline.timeIntervalSinceNow, delay, accuracy: 0.75)
+            for _ in 0..<8 { XCTAssertTrue(try pull(model).pending) }
+            XCTAssertEqual(model.pendingCloudClassifications[key]?.nextAttemptAt, deadline)
+            XCTAssertTrue(model.inFlightVideoClassifications.isEmpty)
+            XCTAssertEqual(model.classificationCoalescer.pendingCount, 0)
+            let callsBefore = await engine.calls
+            XCTAssertEqual(callsBefore, expectedCalls)
+            try await awaitDrain(model) { model.runPendingClassificationRecovery(now: deadline) }
+            expectedCalls += 1
+        }
+        let calls = await engine.calls
+        XCTAssertEqual(calls, expectedCalls)
+        XCTAssertEqual(model.pendingCloudClassifications[key]?.failures, 5)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWithoutDispatch == true)
+    }
+
+    func testProviderRetryDateDelaysUndispatchedWork() async throws {
+        let retryAt = Date().addingTimeInterval(120)
+        let engine = RecoveryFixtureEngine(failure: neverDispatched(retryAt: retryAt))
+        let (model, _) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        XCTAssertEqual(model.pendingCloudClassifications[key]?.nextAttemptAt, retryAt)
+        model.runPendingClassificationRecovery(now: retryAt.addingTimeInterval(-1))
+        XCTAssertTrue(model.inFlightVideoClassifications.isEmpty)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testMalformedAnswerStopsImmediatelyAndRetriesOnlyOnLaterAppearance() async throws {
+        let engine = RecoveryFixtureEngine(failure: malformed())
+        let (model, hub) = try makeModel(engine)
+        try await awaitDrain(model) { _ = try pull(model, newAppearance: true) }
+        var calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertNil(model.classificationRecoveryTask)
+        XCTAssertEqual(hub.items.last?.failureCode, .invalidResponse)
+        XCTAssertFalse(hub.items.last?.pending ?? true)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWhenSeen == true)
+        for _ in 0..<8 { XCTAssertEqual(try pull(model).failureCode, .invalidResponse) }
+        model.runPendingClassificationRecovery(now: .distantFuture)
+        XCTAssertEqual(try pull(model).failureCode, .invalidResponse)
+        calls = await engine.calls
+        XCTAssertEqual(calls, 1, "Ordinary polling and connection recovery do not rearm malformed output.")
+        try await awaitDrain(model) { XCTAssertTrue(try pull(model, newAppearance: true).pending) }
+        calls = await engine.calls
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(model.failedCloudClassifications[key]?.code, .invalidResponse)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        await engine.setFailure(nil)
+        XCTAssertEqual(try pull(model).failureCode, .invalidResponse)
+        try await awaitDrain(model) { XCTAssertTrue(try pull(model, newAppearance: true).pending) }
+        calls = await engine.calls
+        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(hub.items.last?.tags.map(\.id), ["games"])
+        XCTAssertNil(model.failedCloudClassifications[key])
+    }
+
+    func testChangedMetadataDuringMalformedAttemptDoesNotCauseImmediateRetry() async throws {
+        let entered = expectation(description: "First attempt started")
+        let engine = RecoveryFixtureEngine(failure: malformed(), firstEntered: entered)
+        let (model, _) = try makeModel(engine)
+        let idle = expectation(description: "Malformed attempt settled")
+        model.classificationCoalescer.onIdle = { idle.fulfill() }
+        _ = try pull(model, newAppearance: true)
+        await fulfillment(of: [entered], timeout: 3)
+        var updated = item
+        updated.title = "Games with more evidence"
+        XCTAssertTrue(try pull(model, updated).pending)
+        await engine.release()
+        await fulfillment(of: [idle], timeout: 3)
+        model.classificationCoalescer.onIdle = nil
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(model.failedCloudClassifications[key]?.item.title, updated.title)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+    }
+
+    func testOnlyCompletedMalformedAnswersGainReappearanceEligibility() async throws {
+        let failures: [(any Error, Bool)] = [
+            (CloudClassificationError.invalidOutput, true),
+            (ChatGPTPlanError.invalidResponse, true),
+            (ChatGPTPlanError.responseTooLarge, true),
+            (ChatGPTPlanError.incompleteStream, false),
+            (URLError(.timedOut), false),
+            (URLError(.networkConnectionLost), false),
+            (ChatGPTPlanError.transientResponse, false),
+            (ChatGPTProviderFailure(statusCode: 429), false)
+        ]
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        for (error, expected) in failures {
+            await engine.setFailure(ChatGPTClassificationFailure(underlying: error, dispatched: true))
+            _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+            XCTAssertEqual(model.failedCloudClassifications[key]?.retryWhenSeen, expected)
+            XCTAssertFalse(model.failedCloudClassifications[key]?.retryWithoutDispatch ?? true)
+            XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        }
+    }
+
+    func testDirectRecoveryErrorWithoutDispatchProofIsNotAutomaticallyRetried() async throws {
+        let engine = RecoveryFixtureEngine(failure: ChatGPTRecoveryPending(
+            underlying: URLError(.notConnectedToInternet), retryAt: Date().addingTimeInterval(2)))
+        let (model, _) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertFalse(model.failedCloudClassifications[key]?.retryWithoutDispatch ?? true)
+    }
+
+    func testUnwrappedInvalidOutputDoesNotInferChatGPTDispatchFromSelectedGroup() async throws {
+        let engine = RecoveryFixtureEngine(failure: CloudClassificationError.invalidOutput)
+        let (model, _) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        XCTAssertFalse(model.failedCloudClassifications[key]?.retryWhenSeen ?? true)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .invalidResponse)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testRestartKeepsUnseenFailuresInactiveAndOnlyObservingOneActivatesIt() async throws {
+        let failedEngine = RecoveryFixtureEngine(failure: neverDispatched())
+        let (first, _) = try makeModel(failedEngine)
+        _ = await first.resolveClassificationChunk(platformID: "youtube", [item, unseen])
+        XCTAssertEqual(first.pendingCloudClassifications.count, 2)
+        await first.shutdown()
+        let goodEngine = RecoveryFixtureEngine()
+        let (reopened, _) = try makeModel(goodEngine)
+        XCTAssertEqual(reopened.failedCloudClassifications.count, 2)
+        XCTAssertTrue(reopened.pendingCloudClassifications.isEmpty)
+        XCTAssertNil(reopened.classificationRecoveryTask)
+        reopened.runPendingClassificationRecovery(now: .distantFuture)
+        let initialCalls = await goodEngine.calls
+        XCTAssertEqual(initialCalls, 0)
+        XCTAssertTrue(try pull(reopened, newAppearance: false).pending)
+        XCTAssertEqual(reopened.pendingCloudClassifications.count, 1)
+        let deadline = try XCTUnwrap(reopened.pendingCloudClassifications[key]?.nextAttemptAt)
+        try await awaitDrain(reopened) { reopened.runPendingClassificationRecovery(now: deadline) }
+        let calls = await goodEngine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(reopened.failedCloudClassifications[key])
+        XCTAssertNotNil(reopened.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)])
+    }
+
+    func testMalformedEligibilitySurvivesRestartButMissingFlagsRemainConservative() async throws {
+        let engine = RecoveryFixtureEngine(failure: malformed())
+        let (first, _) = try makeModel(engine)
+        _ = await first.resolveClassificationChunk(platformID: "youtube", [item])
+        let oldKey = VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)
+        first.failedCloudClassifications[oldKey] = .init(platform: "youtube", item: unseen, code: .invalidResponse)
+        XCTAssertTrue(first.persistFailedClassifications())
+        await first.shutdown()
+        let goodEngine = RecoveryFixtureEngine()
+        let (reopened, _) = try makeModel(goodEngine)
+        XCTAssertTrue(reopened.failedCloudClassifications[key]?.retryWhenSeen == true)
+        XCTAssertTrue(reopened.pendingCloudClassifications.isEmpty)
+        XCTAssertEqual(try pull(reopened).failureCode, .invalidResponse)
+        XCTAssertEqual(try pull(reopened, unseen, newAppearance: true).failureCode, .invalidResponse)
+        try await awaitDrain(reopened) { XCTAssertTrue(try pull(reopened, newAppearance: true).pending) }
+        let calls = await goodEngine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertNotNil(reopened.failedCloudClassifications[oldKey])
+    }
+
+    func testValidEmptyTagsRemainSuccessfulAndDoNotArmAnyRetry() async throws {
+        let engine = RecoveryFixtureEngine(empty: true)
+        let (model, hub) = try makeModel(engine)
+        try await awaitDrain(model) { _ = try pull(model, newAppearance: true) }
+        XCTAssertTrue(hub.items.last?.tags.isEmpty == true)
+        XCTAssertFalse(hub.items.last?.pending ?? true)
+        XCTAssertNil(hub.items.last?.failureCode)
+        XCTAssertTrue(model.failedCloudClassifications.isEmpty)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertFalse(try pull(model, newAppearance: true).pending)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(model.coordinator?.snapshot().workspaceCatalog.videoClassifications.count, 1)
+    }
+
+    func testAPIKeyMalformedAnswerKeepsItsExistingExplicitRetryBehavior() async throws {
+        let engine = RecoveryFixtureEngine(failure: CloudClassificationError.invalidOutput)
+        let (model, _) = try makeModel(engine)
+        let coordinator = try XCTUnwrap(model.coordinator)
+        var catalog = coordinator.snapshot().workspaceCatalog
+        catalog.classifierTypes[0].classificationProvider = .apiKey
+        catalog.classifierTypes[0].apiKey = .init(profileID: "fixture", model: "fixture")
+        try coordinator.updateWorkspaceCatalog(catalog)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        XCTAssertFalse(model.failedCloudClassifications[key]?.retryWhenSeen ?? true)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .invalidResponse)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testPendingWorkIsInvalidatedByDisabledPausedDeletedModelTaggingAndIdentityChanges() async throws {
+        for change in ["disabled", "paused", "deleted", "model", "tagging", "identity", "kind"] {
+            let engine = RecoveryFixtureEngine(failure: neverDispatched())
+            let (model, _) = try makeModel(engine, location: directory.appendingPathComponent(change))
+            _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+            XCTAssertNotNil(model.pendingCloudClassifications[key], change)
+            let coordinator = try XCTUnwrap(model.coordinator)
+            if change == "disabled" {
+                var settings = coordinator.snapshot().settings
+                settings.classificationEnabled = false
+                try coordinator.updateSettings(settings)
+            } else if change == "identity" {
+                model.chatGPTStatus.accountID = "another-account"
+            } else {
+                var catalog = coordinator.snapshot().workspaceCatalog
+                switch change {
+                case "paused": catalog.classifierTypes[0].isPaused = true
+                case "deleted": catalog.classifierTypes.removeAll()
+                case "model": catalog.classifierTypes[0].chatGPT.model = "different-model"
+                case "tagging": catalog.classifierTypes[0].tagging.houseRules = "Different instructions"
+                case "kind": catalog.classifierTypes[0].enabledYouTubeEntryTypes = ["short"]
+                default: XCTFail("Unknown fixture change")
+                }
+                try coordinator.updateWorkspaceCatalog(catalog)
+            }
+            model.refreshLocalState()
+            XCTAssertTrue(model.pendingCloudClassifications.isEmpty, change)
+            XCTAssertNil(model.classificationRecoveryTask, change)
+            await engine.setFailure(nil)
+            model.runPendingClassificationRecovery(now: .distantFuture)
+            let calls = await engine.calls
+            XCTAssertEqual(calls, 1, change)
+        }
+    }
+
+    func testGroupChangeBeforeCoalescerDispatchDoesNotRunOldObservation() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        try await awaitDrain(model) {
+            _ = try pull(model)
+            let coordinator = try XCTUnwrap(model.coordinator)
+            var catalog = coordinator.snapshot().workspaceCatalog
+            catalog.classifierTypes[0].chatGPT.model = "different-model"
+            try coordinator.updateWorkspaceCatalog(catalog)
+            model.refreshLocalState()
+        }
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 0)
+        XCTAssertTrue(model.inFlightVideoClassifications.isEmpty)
+        XCTAssertTrue(model.queuedClassificationContexts.isEmpty)
+    }
+
+    func testObservationAfterGroupChangeRunsUnderNewSettingsOnceOldQueueSettles() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, hub) = try makeModel(engine)
+        try await awaitDrain(model) {
+            _ = try pull(model)
+            let coordinator = try XCTUnwrap(model.coordinator)
+            var catalog = coordinator.snapshot().workspaceCatalog
+            catalog.classifierTypes[0].chatGPT.model = "different-model"
+            try coordinator.updateWorkspaceCatalog(catalog)
+            model.refreshLocalState()
+            _ = try pull(model, newAppearance: true)
+        }
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(hub.items.last?.tags.map(\.id), ["games"])
+        XCTAssertTrue(model.inFlightVideoClassifications.isEmpty)
+        XCTAssertTrue(model.latestCloudClassificationContexts.isEmpty)
+    }
+
+    func testHumanCorrectionWhileWaitingResolvesWithoutAnotherDispatch() async throws {
+        let engine = RecoveryFixtureEngine(failure: neverDispatched())
+        let (model, hub) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        let deadline = try XCTUnwrap(model.pendingCloudClassifications[key]?.nextAttemptAt)
+        _ = try model.coordinator?.submitCorrection(classifierTypeID: "recovery-type", platformID: "youtube",
+            entryID: item.entryID, correctTagIDs: ["games"])
+        model.runPendingClassificationRecovery(now: deadline)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(hub.items.last?.tags.map(\.id), ["games"])
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertNil(model.failedCloudClassifications[key])
+        XCTAssertNil(model.classificationRecoveryTask)
+    }
+
+    func testHumanCorrectionClearsConservativeHistoricalFailureBeforeServingCachedTags() async throws {
+        let engine = RecoveryFixtureEngine(failure: malformed())
+        let (model, _) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        XCTAssertTrue(model.reserveClassificationRetry(key: key, item: item))
+        _ = try model.coordinator?.submitCorrection(classifierTypeID: "recovery-type", platformID: "youtube",
+            entryID: item.entryID, correctTagIDs: ["games"])
+        let response = try pull(model)
+        XCTAssertEqual(response.tags.map(\.id), ["games"])
+        XCTAssertNil(response.failureCode)
+        XCTAssertNil(model.failedCloudClassifications[key])
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testRecoveryPreservesAnUnrelatedSettingsBanner() async throws {
+        let engine = RecoveryFixtureEngine(failure: neverDispatched())
+        let (model, _) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        model.issue = "Settings could not be saved."
+        await engine.setFailure(nil)
+        let deadline = try XCTUnwrap(model.pendingCloudClassifications[key]?.nextAttemptAt)
+        try await awaitDrain(model) { model.runPendingClassificationRecovery(now: deadline) }
+        XCTAssertEqual(model.issue, "Settings could not be saved.")
+        XCTAssertNil(model.classificationIssueOwner)
+        XCTAssertNil(model.failedCloudClassifications[key])
+    }
+
+    func testRecoveryPreservesAnotherItemsNewerFailureBanner() async throws {
+        let engine = RecoveryFixtureEngine(failure: neverDispatched())
+        let (model, _) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [unseen])
+        let message = model.issue
+        let unseenKey = VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)
+        XCTAssertEqual(model.classificationIssueOwner?.key, unseenKey)
+        await engine.setFailure(nil)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        XCTAssertEqual(model.issue, message)
+        XCTAssertEqual(model.classificationIssueOwner?.key, unseenKey)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [unseen])
+        XCTAssertNil(model.issue)
+        XCTAssertNil(model.classificationIssueOwner)
+    }
+
+    func testShutdownCancelsPendingTimerAndKeepsOnlyDurableEligibility() async throws {
+        let engine = RecoveryFixtureEngine(failure: neverDispatched())
+        let (model, _) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        XCTAssertNotNil(model.classificationRecoveryTask)
+        await model.shutdown()
+        XCTAssertNil(model.classificationRecoveryTask)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWithoutDispatch == true)
+        model.runPendingClassificationRecovery(now: .distantFuture)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testRecoveryWakeOnlyReschedulesObservedPendingItemsWithoutDispatchingSavedBacklog() async throws {
+        let retryAt = Date().addingTimeInterval(3_600)
+        let engine = RecoveryFixtureEngine(failure: neverDispatched(retryAt: retryAt))
+        let (model, _) = try makeModel(engine)
+        _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
+        let unseenKey = VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)
+        model.failedCloudClassifications[unseenKey] = .init(platform: "youtube", item: unseen,
+            code: .connectionIssue, retryWithoutDispatch: true)
+        XCTAssertTrue(model.persistFailedClassifications())
+        XCTAssertEqual(model.pendingCloudClassifications[key]?.nextAttemptAt, retryAt)
+        await engine.setFailure(nil)
+        try await awaitDrain(model) {
+            model.wakePendingClassificationRecovery()
+            XCTAssertEqual(model.pendingCloudClassifications.count, 1)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(model.pendingCloudClassifications[key]?.nextAttemptAt), Date())
+            XCTAssertTrue(model.inFlightVideoClassifications.isEmpty, "Wake only schedules the shared timer.")
+            XCTAssertEqual(model.classificationCoalescer.pendingCount, 0)
+        }
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 2)
+        XCTAssertNil(model.failedCloudClassifications[key])
+        XCTAssertNotNil(model.failedCloudClassifications[unseenKey])
+        XCTAssertNil(model.pendingCloudClassifications[unseenKey])
+    }
+
+    func testTypedProviderDiagnosticsMapWithoutConflatingRateAndUsageLimits() {
+        let cases: [(ChatGPTProviderFailure, NativeVideoTagsFailureCode)] = [
+            (.init(statusCode: 429), .rateLimited),
+            (.init(statusCode: 429, code: "subscription_sharing_usage_limit_exceeded"), .limitReached),
+            (.init(statusCode: 401), .signInRequired),
+            (.init(statusCode: 403), .accessDenied),
+            (.init(statusCode: 400), .requestRejected),
+            (.init(statusCode: 503), .serviceUnavailable)
+        ]
+        for (failure, expected) in cases {
+            let wrapped = ChatGPTClassificationFailure(underlying: failure, dispatched: false)
+            XCTAssertEqual(VaultClassifierViewModel.taggingFailureCode(wrapped), expected)
+        }
+    }
+}

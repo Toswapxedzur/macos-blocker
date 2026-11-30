@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "下へ移動",
   "classifier.navigation.dragReorder": "ドラッグして並べ替え",
   "classifier.createType.title": "新しい分類器グループ",
-  "classifier.createType.copy": "各グループは独自のタグツリーでプラットフォームにタグを付けます。各プラットフォームが所属できるグループは1つです。作成後は変更できないため、プラットフォームを選択してください。初期設定はバランス型モデルで、タグ付けの指示はありません。",
+  "classifier.createType.copy": "各グループには独自のタグツリーがあります。プラットフォームやコンテンツの種類は今選択することも、未選択のままにして後から追加することもできます。各プラットフォームが同時に所属できるグループは1つだけです。",
   "classifier.createType.platformLabel": "プラットフォーム",
   "classifier.createType.platformRequired": "プラットフォームを1つ以上選択してください。",
   "classifier.createType.nameLabel": "グループ名",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "{name} 内",
   "classifier.bridge.platformsFixed": "グループの作成時にプラットフォームが固定されます。",
   "classifier.common.cancel": "キャンセル",
-  "classifier.bridge.noApplicablePlatform": "プラットフォームを選択",
+  "classifier.bridge.noApplicablePlatform": "プラットフォームなし",
   "classifier.bridge.platformDataBound": "プラットフォームデータプロバイダー: {profile}",
   "classifier.bridge.platformDataMissingKey": "このデバイスに{platform} APIキーが設定されていません。",
   "classifier.bridge.recordingOff": "このプラットフォームの記録がオフ（アクティビティ → Recording）のため、タグは付きません。",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · 弱い手掛かり",
   "classifier.tagging.confidence.3": "3 · 妥当な推論",
   "classifier.tagging.confidence.4": "4 · 強い根拠",
-  "classifier.tagging.confidence.5": "5 · 明示的または決定的な根拠"
+  "classifier.tagging.confidence.5": "5 · 明示的または決定的な根拠",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT へのリクエスト頻度が一時的に制限されています。({details})",
+  "classifier.notice.chatGPTUsageLimit": "ChatGPT プランの利用ができないか、利用上限に達しています。({details})",
+  "classifier.notice.chatGPTSignInRequired": "ChatGPT に再度サインインしてください。({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT がこのリクエストに対するアカウントのアクセスを拒否しました。({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT がこのリクエストを拒否しました。({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT は一時的に利用できません。({details})",
+  "classifier.cloud.recoveryHint": "未送信のリクエストは自動で再開します。形式が不正な回答が返った場合は、その動画が再び表示されたときに再試行します。「再試行」は、保存済みの動画をまとめて処理し直すことなく、ほかの失敗したリクエストも動画の再表示時に再試行できるようにします。"
 }

@@ -191,12 +191,14 @@ public struct ChatGPTPlanStream: Sendable {
     private var eventLines: [String] = []
     private var receivedBytes = 0
     private var failure: ChatGPTPlanError?
+    private var providerFailure: ChatGPTProviderFailure?
     public static let maximumBytes = 1_048_576
 
     public init() {}
 
     public mutating func append(_ bytes: Data) throws {
         if let failure { throw failure }
+        if let providerFailure { throw providerFailure }
         guard bytes.count <= Self.maximumBytes - receivedBytes else {
             failure = .responseTooLarge
             throw ChatGPTPlanError.responseTooLarge
@@ -216,11 +218,13 @@ public struct ChatGPTPlanStream: Sendable {
                     }
                 } else { line.append(byte) }
             }
-        } catch let error as ChatGPTPlanError { failure = error; throw error }
+        } catch let error as ChatGPTProviderFailure { providerFailure = error; throw error }
+        catch let error as ChatGPTPlanError { failure = error; throw error }
     }
 
     public mutating func finish() throws -> String {
         if let failure { throw failure }
+        if let providerFailure { throw providerFailure }
         // Unterminated frames cannot establish successful completion.
         guard completed, line.isEmpty, eventLines.isEmpty else { throw ChatGPTPlanError.incompleteStream }
         return text
@@ -261,10 +265,11 @@ public struct ChatGPTPlanStream: Sendable {
             let response = object["response"] as? [String: Any]
             let error = (response?["error"] ?? object["error"]) as? [String: Any]
             let code = error?["code"] as? String ?? object["code"] as? String
-            if code == "subscription_sharing_usage_limit_exceeded" || code == "subscription_sharing_usage_unavailable" {
-                throw ChatGPTPlanError.usageUnavailable
-            }
-            throw ChatGPTPlanError.failedResponse
+            // The stream arrived under HTTP 200. Preserve that real status and
+            // the validated provider code instead of inventing a transport 429.
+            let failure = ChatGPTProviderFailure(statusCode: 200, code: code)
+            guard failure.code != nil else { throw ChatGPTPlanError.failedResponse }
+            throw failure
         case "response.incomplete": throw ChatGPTPlanError.incompleteStream
         default: break
         }

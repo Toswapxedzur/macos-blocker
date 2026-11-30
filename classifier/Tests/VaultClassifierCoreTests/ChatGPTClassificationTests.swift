@@ -164,11 +164,11 @@ final class ChatGPTClassificationTests: XCTestCase {
         #endif
     }
 
-    func testCloudFailureHoldsRequestsUntilExplicitRetryAndNeverRunsLocal() async throws {
+    func testAccessFailureHoldsRequestsUntilExplicitRetryAndNeverRunsLocal() async throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
         try credentialFixture(root)
         let calls = CloudCalls()
-        let client = try ChatGPTAccountClient(directory: root, http: .init { request, _ in calls.record(request); throw ChatGPTPlanError.usageUnavailable })
+        let client = try ChatGPTAccountClient(directory: root, http: .init { request, _ in calls.record(request); throw ChatGPTPlanError.accountUnavailable })
         let status = await client.status()
         let coordinator = try LocalClassifierCoordinator(verifiedPackage: SeedPackageLoader.bundled(), stateFile: .init(url: root.appendingPathComponent("state.json")))
         var catalog = coordinator.snapshot().workspaceCatalog
@@ -206,7 +206,7 @@ final class ChatGPTClassificationTests: XCTestCase {
         let engine = ChatGPTClassificationEngine(client: client,
             configuration: .init(accountID: account.accountID, model: "fixture"), modelVersion: "fixture/v1")
         do { _ = try await engine.classify(item()); XCTFail("HTTP 400 must leave the item unresolved") }
-        catch { XCTAssertEqual(error as? ChatGPTPlanError, .rejectedRequest) }
+        catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.underlying as? ChatGPTPlanError, .rejectedRequest) }
         let afterFailure = await client.status()
         XCTAssertFalse(afterFailure.needsRetry)
         XCTAssertEqual(afterFailure.requestsToday, 1)
@@ -215,12 +215,12 @@ final class ChatGPTClassificationTests: XCTestCase {
         XCTAssertEqual(calls.count, 2)
         await client.shutdown()
     }
-    func testExhaustedTransientFailureDoesNotHoldChatGPTAccount() async throws {
+    func testDispatchedTransientFailureDoesNotHoldUnrelatedItems() async throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
         try credentialFixture(root)
         let calls = CloudCalls(), stream = successfulStream()
         let client = try ChatGPTAccountClient(directory: root,
-            taggingRetryPolicy: .init(intervalSeconds: 1, maximumAttempts: 1), http: .init { request, consume in
+            http: .init { request, consume in
                 calls.record(request)
                 if calls.count == 1 { throw ChatGPTPlanError.transientResponse }
                 try consume(stream)
@@ -229,19 +229,18 @@ final class ChatGPTClassificationTests: XCTestCase {
         let engine = ChatGPTClassificationEngine(client: client,
             configuration: .init(accountID: account.accountID, model: "fixture"), modelVersion: "fixture/v1")
         do { _ = try await engine.classify(item()); XCTFail("This item must remain unresolved") }
-        catch { XCTAssertEqual(error as? ChatGPTPlanError, .transientResponse) }
+        catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.underlying as? ChatGPTPlanError, .transientResponse) }
         let afterFailure = await client.status()
         XCTAssertFalse(afterFailure.needsRetry)
         let next = try await engine.classify(item())
         XCTAssertEqual(next.tags.first?.name, "Games")
         await client.shutdown()
     }
-    func testTransientSubscriptionFailureRetriesAndCountsEveryAttempt() async throws {
+    func testDispatchedSubscriptionFailureDoesNotRetry() async throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
         try credentialFixture(root)
         let calls = CloudCalls(), stream = successfulStream()
-        let client = try ChatGPTAccountClient(directory: root, taggingRetryPolicy: .init(intervalSeconds: 1, maximumAttempts: 3),
-            http: .init { request, consume in
+        let client = try ChatGPTAccountClient(directory: root, http: .init { request, consume in
                 XCTAssertTrue(request.timeoutInterval.isInfinite)
                 calls.record(request)
                 if calls.count < 3 { throw ChatGPTPlanError.transientResponse }
@@ -250,19 +249,18 @@ final class ChatGPTClassificationTests: XCTestCase {
         let account = await client.status()
         let engine = ChatGPTClassificationEngine(client: client,
             configuration: .init(accountID: account.accountID, model: "fixture"), modelVersion: "fixture/v1")
-        let result = try await engine.classify(item())
+        do { _ = try await engine.classify(item()); XCTFail("Dispatched failure must stop immediately") }
+        catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.underlying as? ChatGPTPlanError, .transientResponse) }
         let finalStatus = await client.status()
-        XCTAssertEqual(result.tags.map(\.name), ["Games"])
-        XCTAssertEqual(calls.count, 3)
-        XCTAssertEqual(finalStatus.requestsToday, 3)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(finalStatus.requestsToday, 1)
         await client.shutdown()
     }
-    func testShutdownCancelsAnAutomaticRetryWait() async throws {
+    func testShutdownDoesNotReplayAnAlreadyFailedRequest() async throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
         try credentialFixture(root)
         let calls = CloudCalls()
-        let client = try ChatGPTAccountClient(directory: root, taggingRetryPolicy: .init(intervalSeconds: 60, maximumAttempts: 3),
-            http: .init { request, _ in calls.record(request); throw ChatGPTPlanError.transientResponse })
+        let client = try ChatGPTAccountClient(directory: root, http: .init { request, _ in calls.record(request); throw ChatGPTPlanError.transientResponse })
         let account = await client.status()
         let engine = ChatGPTClassificationEngine(client: client,
             configuration: .init(accountID: account.accountID, model: "fixture"), modelVersion: "fixture/v1")
@@ -381,9 +379,50 @@ final class ChatGPTClassificationTests: XCTestCase {
         XCTAssertEqual(calls.count, 1)
         try await client.disconnect()
         do { _ = try await work.value; XCTFail("Disconnected account must not produce tags") }
-        catch { XCTAssertEqual(error as? CloudClassificationError, .signInRequired) }
+        catch { XCTAssertTrue(error is CancellationError) }
         let status = await client.status()
         XCTAssertFalse(status.connected); XCTAssertFalse(status.needsRetry); XCTAssertNil(status.issue)
+        await client.shutdown()
+    }
+
+    func testDisconnectPreservesZeroDispatchProofForAnAdmissionCancellation() async throws {
+        let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
+        try credentialFixture(root)
+        let calls = CloudCalls()
+        let client = try ChatGPTAccountClient(directory: root, maximumConcurrentClassifications: 1,
+            http: .init { request, _ in
+                calls.record(request)
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+            })
+        let account = await client.status()
+        let engine = ChatGPTClassificationEngine(client: client,
+            configuration: .init(accountID: account.accountID, model: "fixture"), modelVersion: "fixture")
+        let firstRequest = item("occupies account admission")
+        let waitingRequest = item("waiting without dispatch")
+        let first = Task { try await engine.classify(firstRequest) }
+        defer { first.cancel() }
+        let deadline = Date().addingTimeInterval(2)
+        while calls.count == 0 && Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(calls.count, 1)
+        let waiting = Task { try await engine.classify(waitingRequest) }
+        defer { waiting.cancel() }
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(calls.count, 1)
+        try await client.disconnect()
+        do { _ = try await first.value; XCTFail("Dispatched request must cancel") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        do { _ = try await waiting.value; XCTFail("Waiting admission must cancel") }
+        catch {
+            let cancellation = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+            XCTAssertTrue(cancellation.isCancellation)
+            XCTAssertFalse(cancellation.dispatched)
+            XCTAssertTrue(cancellation.underlying is CancellationError)
+        }
+        let status = await client.status()
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(status.requestsToday, 1)
+        XCTAssertNil(status.issue)
+        XCTAssertFalse(status.needsRetry)
         await client.shutdown()
     }
 
@@ -509,7 +548,7 @@ final class ChatGPTClassificationTests: XCTestCase {
         await client.shutdown()
     }
 
-    func testParallelFailureCancellationKeepsExplicitRetryHold() async throws {
+    func testParallelFailureCancellationKeepsAccountCooldown() async throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
         try credentialFixture(root)
         let calls = ParallelCloudCalls()
@@ -527,9 +566,13 @@ final class ChatGPTClassificationTests: XCTestCase {
         do {
             _ = try await engine.classifyBatch(Array(repeating: item("failure-fixture"), count: 16) + [item("cancel-fixture")])
             XCTFail("A failed batch must fail the operation")
-        } catch { XCTAssertEqual(error as? ChatGPTPlanError, .usageUnavailable) }
-        let status = await client.status(); XCTAssertTrue(status.needsRetry); XCTAssertNotNil(status.issue)
-        do { _ = try await engine.classify(item()); XCTFail("Failure hold must reject another dispatch") } catch {}
+        } catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.underlying as? ChatGPTPlanError, .usageUnavailable) }
+        let status = await client.status(); XCTAssertFalse(status.needsRetry); XCTAssertNotNil(status.recoveryAt)
+        do { _ = try await engine.classify(item()); XCTFail("Cooldown must defer another dispatch") }
+        catch {
+            let failure = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+            XCTAssertFalse(failure.dispatched); XCTAssertNotNil(failure.retryAt)
+        }
         let started = await calls.started; XCTAssertEqual(started, 2)
         await client.shutdown()
     }

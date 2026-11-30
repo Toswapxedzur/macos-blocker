@@ -104,13 +104,19 @@ final class ChatGPTPlanProtocolTests: XCTestCase {
 
     func testStreamHTTPStatusFailuresCannotBeAcceptedAsSuccessfulBodies() throws {
         let url = URL(string: "https://api.openai.com/v1/responses")!
-        for status in [204, 302, 400, 401, 402, 403, 429, 500] {
-            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/2", headerFields: [:]))
+        let cases: [(Int, ChatGPTProviderFailure.Kind)] = [
+            (204, .requestRejected), (302, .requestRejected), (400, .requestRejected),
+            (401, .signInRequired), (402, .accessDenied), (403, .accessDenied),
+            (408, .serviceUnavailable), (429, .rateLimited), (500, .serviceUnavailable),
+        ]
+        for (status, kind) in cases {
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/2", headerFields: ["x-request-id": "req_headers"]))
             XCTAssertThrowsError(try ChatGPTHTTP.validateResponse(response, streaming: true)) { error in
-                if status == 400 { XCTAssertEqual(error as? ChatGPTPlanError, .rejectedRequest) }
-                if status == 401 { XCTAssertEqual(error as? CloudClassificationError, .signInRequired) }
-                if status == 402 || status == 403 { XCTAssertEqual(error as? ChatGPTPlanError, .accountUnavailable) }
-                if status == 429 { XCTAssertEqual(error as? ChatGPTPlanError, .usageUnavailable) }
+                let failure = error as? ChatGPTProviderFailure
+                XCTAssertEqual(failure?.statusCode, status)
+                XCTAssertEqual(failure?.kind, kind)
+                XCTAssertEqual(failure?.requestID, "req_headers")
+                XCTAssertNil(failure?.code)
             }
         }
     }
@@ -144,12 +150,61 @@ final class ChatGPTPlanProtocolTests: XCTestCase {
         var parser = ChatGPTPlanStream()
         try parser.append(Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"Gaming\"}\n\n".utf8))
         let failure = Data(#"data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"sensitive content"}}}"#.utf8) + Data("\n\n".utf8)
+        let expected = ChatGPTProviderFailure(statusCode: 200, code: "subscription_sharing_usage_limit_exceeded")
         XCTAssertThrowsError(try parser.append(failure)) {
-            XCTAssertEqual($0 as? ChatGPTPlanError, .usageUnavailable)
+            XCTAssertEqual($0 as? ChatGPTProviderFailure, expected)
             XCTAssertFalse($0.localizedDescription.contains("sensitive"))
         }
-        XCTAssertThrowsError(try parser.append(Data(terminal.utf8)))
-        XCTAssertThrowsError(try parser.finish())
+        XCTAssertThrowsError(try parser.append(Data(terminal.utf8))) { XCTAssertEqual($0 as? ChatGPTProviderFailure, expected) }
+        XCTAssertThrowsError(try parser.finish()) { XCTAssertEqual($0 as? ChatGPTProviderFailure, expected) }
+    }
+
+    func testStructuredStreamFailureCodesPreserveActualHTTPStatusAndRemainTerminal() throws {
+        let cases: [(String, ChatGPTProviderFailure.Kind)] = [
+            ("subscription_sharing_usage_limit_exceeded", .usageLimit),
+            ("subscription_sharing_usage_unavailable", .usageLimit), ("insufficient_quota", .usageLimit),
+            ("rate_limit_exceeded", .rateLimited), ("rate_limit_error", .rateLimited),
+            ("invalid_grant", .signInRequired), ("invalid_token", .signInRequired),
+            ("invalid_client", .signInRequired), ("unrecognized_provider_code", .requestRejected),
+        ]
+        for (code, kind) in cases {
+            let detail = ["code": code, "message": "private-prompt private-token"]
+            let events: [[String: Any]] = [
+                ["type": "response.failed", "response": ["error": detail]],
+                ["type": "error", "error": detail],
+                ["type": "error", "code": code, "message": "private-prompt private-token"],
+            ]
+            for event in events {
+                var parser = ChatGPTPlanStream()
+                let wire = Data("data: ".utf8) + (try JSONSerialization.data(withJSONObject: event)) + Data("\n\n".utf8)
+                let expected = ChatGPTProviderFailure(statusCode: 200, code: code)
+                XCTAssertEqual(expected.kind, kind)
+                XCTAssertThrowsError(try parser.append(wire)) {
+                    XCTAssertEqual($0 as? ChatGPTProviderFailure, expected)
+                    XCTAssertFalse($0.localizedDescription.contains("private-prompt"))
+                    XCTAssertFalse($0.localizedDescription.contains("private-token"))
+                }
+                XCTAssertThrowsError(try parser.append(Data(terminal.utf8))) { XCTAssertEqual($0 as? ChatGPTProviderFailure, expected) }
+                XCTAssertThrowsError(try parser.finish()) { XCTAssertEqual($0 as? ChatGPTProviderFailure, expected) }
+                XCTAssertFalse(parser.completed)
+            }
+        }
+    }
+
+    func testMissingUnsafeAndOversizedStreamCodesRetainGenericFailureWithoutMessage() throws {
+        let details: [[String: Any]] = [
+            [:], ["code": NSNull()], ["code": 42], ["code": ""],
+            ["code": "private-prompt private-token"], ["code": "unsafe\ncode"],
+            ["code": String(repeating: "x", count: 129)], ["message": "insufficient_quota"],
+        ]
+        for detail in details {
+            var parser = ChatGPTPlanStream()
+            let event: [String: Any] = ["type": "response.failed", "response": ["error": detail]]
+            let wire = Data("data: ".utf8) + (try JSONSerialization.data(withJSONObject: event)) + Data("\n\n".utf8)
+            XCTAssertThrowsError(try parser.append(wire)) { XCTAssertEqual($0 as? ChatGPTPlanError, .failedResponse) }
+            XCTAssertThrowsError(try parser.append(Data(terminal.utf8))) { XCTAssertEqual($0 as? ChatGPTPlanError, .failedResponse) }
+            XCTAssertThrowsError(try parser.finish()) { XCTAssertEqual($0 as? ChatGPTPlanError, .failedResponse) }
+        }
     }
 
     func testStreamBufferIsBoundedAndFinalRefusalFails() throws {

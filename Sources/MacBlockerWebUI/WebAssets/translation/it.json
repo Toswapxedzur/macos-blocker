@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "Sposta giù",
   "classifier.navigation.dragReorder": "Trascina per riordinare",
   "classifier.createType.title": "Nuovo gruppo Classificatore",
-  "classifier.createType.copy": "Un gruppo assegna tag alle sue piattaforme con un proprio albero; ogni piattaforma appartiene a un gruppo. Scegli le piattaforme ora: non potrai cambiarle dopo la creazione. Inizia con impostazioni del modello bilanciate e senza istruzioni per i tag.",
+  "classifier.createType.copy": "Ogni gruppo ha il proprio albero di tag. Scegli ora le piattaforme e i tipi di contenuto che desideri, oppure lasciali deselezionati e aggiungili in seguito. Una piattaforma può appartenere a un solo gruppo alla volta.",
   "classifier.createType.platformLabel": "Piattaforme",
   "classifier.createType.platformRequired": "Seleziona almeno una piattaforma.",
   "classifier.createType.nameLabel": "Nome del gruppo",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "in {name}",
   "classifier.bridge.platformsFixed": "Le piattaforme vengono fissate alla creazione del gruppo.",
   "classifier.common.cancel": "Annulla",
-  "classifier.bridge.noApplicablePlatform": "Scegli una piattaforma",
+  "classifier.bridge.noApplicablePlatform": "Nessuna piattaforma",
   "classifier.bridge.platformDataBound": "Provider dati piattaforma: {profile}",
   "classifier.bridge.platformDataMissingKey": "Su questo dispositivo non è configurata una chiave API {platform}.",
   "classifier.bridge.recordingOff": "La registrazione è disattivata per questa piattaforma (Attività → Recording), quindi non vengono assegnati tag.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · Indizio debole",
   "classifier.tagging.confidence.3": "3 · Inferenza plausibile",
   "classifier.tagging.confidence.4": "4 · Supporto solido",
-  "classifier.tagging.confidence.5": "5 · Supporto esplicito o decisivo"
+  "classifier.tagging.confidence.5": "5 · Supporto esplicito o decisivo",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT sta limitando temporaneamente la frequenza delle richieste. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "L’utilizzo del piano ChatGPT non è disponibile o ha raggiunto il limite. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "Accedi di nuovo a ChatGPT. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT ha negato l’accesso dell’account per questa richiesta. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT ha rifiutato questa richiesta. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT non è momentaneamente disponibile. ({details})",
+  "classifier.cloud.recoveryHint": "Le richieste non ancora inviate riprendono automaticamente. Dopo una risposta con formato non valido, si riprova quando il video riappare. Riprova abilita gli altri errori al successivo riapparire dei video, senza rielaborare quelli salvati."
 }

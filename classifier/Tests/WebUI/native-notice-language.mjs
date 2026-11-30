@@ -27,4 +27,17 @@ for(const raw of ['Provider-specific error: secret-code-123','Check the name and
  assert.equal(localize(raw),String(raw??''));
 }
 assert.equal(context.window.VaultNoticeLanguage('Check the name and try again.',key=>key),'Check the name and try again.');
-console.log('PASS native notice source, localization, field grammar, literal IDs, exact templates, unknown diagnostics and missing catalog fallback (14 checks)');
+const providerDetails='HTTP 429; code: rate_limit_exceeded; request: req_fixture-123';
+const providerCases=[
+ ['chatGPTRateLimited','ChatGPT is temporarily rate limited.'],
+ ['chatGPTUsageLimit','ChatGPT plan usage is unavailable or has reached its limit.'],
+ ['chatGPTSignInRequired','Sign in to ChatGPT again.'],
+ ['chatGPTAccessDenied','ChatGPT denied account access for this request.'],
+ ['chatGPTRequestRejected','ChatGPT rejected this request.'],
+ ['chatGPTServiceUnavailable','ChatGPT is temporarily unavailable.'],
+];
+for(const [key,prefix] of providerCases){
+ catalog['notice.'+key]='Diagnostic traduit ({details})';
+ assert.equal(localize(prefix+' ('+providerDetails+')'),'Diagnostic traduit ('+providerDetails+')');
+}
+console.log('PASS native notice source, localization, field grammar, literal IDs, exact templates, unknown diagnostics and missing catalog fallback; all six provider notices retain exact diagnostic details');

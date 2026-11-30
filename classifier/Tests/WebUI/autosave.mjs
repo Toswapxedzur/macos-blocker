@@ -26,6 +26,8 @@ const url=`http://127.0.0.1:${server.address().port}${process.env.UI_TEST_PAGE |
 let browser,context;
 try{
   const playwrightPath=process.env.UI_PLAYWRIGHT_MODULE || path.join(os.homedir(),'agentic-tooling-test-env/lib/python3.14/site-packages/playwright/driver/package/index.mjs');
+  const driverName=JSON.parse(await fs.readFile(path.join(path.dirname(playwrightPath),'package.json'),'utf8')).name;
+  const usesPatchright=driverName==='patchright' || driverName==='patchright-core';
   const {chromium}=await import(pathToFileURL(playwrightPath).href);
   browser=await chromium.launch({headless:true,executablePath:process.env.UI_BROWSER_EXECUTABLE || path.join(os.homedir(),'chrome-testing/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing')});
   context=await browser.newContext({viewport:{width:Number(process.env.UI_WIDTH)||1280,height:Number(process.env.UI_HEIGHT)||1000}});
@@ -40,7 +42,9 @@ try{
   }
   const page=await context.newPage();
   page.on("pageerror", error => console.error("BROWSER:", error.message));
-  const evaluate=expression=>page.evaluate(expression);
+  // These fixtures intentionally expose their test entry points in the page's
+  // main world. Patchright otherwise evaluates in an isolated world by default.
+  const evaluate=expression=>usesPatchright ? page.evaluate(expression,undefined,undefined,false) : page.evaluate(expression);
   await page.goto(url);
   const until=Date.now()+10000;
   while(!await evaluate(process.env.UI_READY_EXPRESSION || 'typeof runAutosaveTests === "function"')){

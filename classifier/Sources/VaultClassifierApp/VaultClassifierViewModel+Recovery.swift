@@ -1,0 +1,295 @@
+import Foundation
+import VaultClassifierCore
+import VaultClassifierBridge
+import VaultClassifierResearch
+
+/// Captures the choices that make an observed request meaningful. Operational
+/// limits are read at dispatch; changing a model, identity or tagging definition
+/// instead invalidates the old pending work.
+struct ClassificationRecoveryContext: Equatable {
+    struct Group: Equatable {
+        var id: String
+        var treeID: String
+        var treeRevision: Int
+        var modelVersion: String
+        var entryTypes: [String]
+        var accountID: String
+    }
+    var groups: [Group]
+}
+
+struct PendingCloudClassification {
+    var platform: String
+    var item: NativeVideoTagsBatchItem
+    var context: ClassificationRecoveryContext
+    var failures: Int
+    /// Nil while this item is queued or running. There is only one app timer,
+    /// regardless of how many entries are waiting for the same connection.
+    var nextAttemptAt: Date?
+}
+
+@MainActor
+extension VaultClassifierViewModel {
+    static func classificationUnderlyingError(_ error: any Error) -> any Error {
+        if let failure = error as? ChatGPTClassificationFailure {
+            return classificationUnderlyingError(failure.underlying)
+        }
+        if let pending = error as? ChatGPTRecoveryPending {
+            return classificationUnderlyingError(pending.underlying)
+        }
+        return error
+    }
+
+    static func isMalformedClassificationAnswer(_ error: any Error) -> Bool {
+        let underlying = classificationUnderlyingError(error)
+        if let cloud = underlying as? CloudClassificationError { return cloud == .invalidOutput }
+        guard let plan = underlying as? ChatGPTPlanError else { return false }
+        switch plan {
+        case .invalidResponse, .responseTooLarge: return true
+        default: return false
+        }
+    }
+
+    func classificationRecoveryContext(platformID: String) -> ClassificationRecoveryContext? {
+        guard !isShuttingDown, let coordinator,
+              coordinator.enabledClassificationPlatformIDs().contains(platformID) else { return nil }
+        let types = LocalClassifierCoordinator.orderedTypes(for: platformID, in: coordinator.snapshot().workspaceCatalog)
+            .filter { !$0.isPaused }
+        guard !types.isEmpty else { return nil }
+        return ClassificationRecoveryContext(groups: types.map { type in
+            // A disconnected status has no current identity. Keep the selected
+            // account's pending work; an actual switch to another account drops it.
+            let account = type.classificationProvider == .chatGPT
+                ? (chatGPTStatus.accountID.isEmpty ? type.chatGPT.accountID : chatGPTStatus.accountID) : ""
+            return .init(id: type.id, treeID: type.treeID, treeRevision: type.treeRevision,
+                         modelVersion: type.cloudModelVersion, entryTypes: type.enabledYouTubeEntryTypes,
+                         accountID: account)
+        })
+    }
+
+    func canRecoverClassification(_ pending: PendingCloudClassification) -> Bool {
+        pending.context == classificationRecoveryContext(platformID: pending.platform)
+            && coordinator?.permitsNewClassification(platformID: pending.platform,
+                entryID: pending.item.entryID, entryType: pending.item.entryType) == true
+    }
+
+    /// A request from the browser is the only way a saved failure becomes active
+    /// again. No startup, connection or model refresh enumerates the durable queue.
+    func observeUndispatchedFailure(platformID: String, item: NativeVideoTagsBatchItem) {
+        let key = Self.inFlightKey(platformID, item.entryID)
+        reconcilePendingClassifications()
+        if var pending = pendingCloudClassifications[key] {
+            pending.item = item
+            pendingCloudClassifications[key] = pending
+            return
+        }
+        guard let context = classificationRecoveryContext(platformID: platformID) else { return }
+        pendingCloudClassifications[key] = .init(platform: platformID, item: item, context: context,
+            failures: 1, nextAttemptAt: Date().addingTimeInterval(ChatGPTRecoveryPending.delay(attempt: 1)))
+        schedulePendingClassificationRecovery()
+    }
+
+    func recordClassificationFailure(platformID: String, item: NativeVideoTagsBatchItem,
+                                     error: any Error, context: ClassificationRecoveryContext) {
+        let key = Self.inFlightKey(platformID, item.entryID)
+        let failedAttempt = error as? ChatGPTClassificationFailure
+        let chatGPTSelected = coordinator?.snapshot().workspaceCatalog.classifierTypes.contains {
+            $0.applicablePlatformIDs.contains(platformID) && $0.classificationProvider == .chatGPT
+        } == true
+        let undispatched = chatGPTSelected && failedAttempt?.dispatched == false
+        // The engine wrapper proves both the provider and a completed dispatched
+        // attempt. A generic invalidOutput could belong to another provider.
+        let malformed = failedAttempt?.dispatched == true && Self.isMalformedClassificationAnswer(error)
+        let message = error.localizedDescription
+        issue = message
+        classificationIssueOwner = (key, message)
+        failedCloudClassifications[key] = .init(platform: platformID, item: item,
+            code: Self.taggingFailureCode(error), retryWhenSeen: malformed,
+            retryWithoutDispatch: undispatched)
+        if undispatched {
+            let failures = min((pendingCloudClassifications[key]?.failures ?? 0) + 1, 5)
+            let backoff = Date().addingTimeInterval(ChatGPTRecoveryPending.delay(attempt: failures))
+            let providerRetry = failedAttempt?.retryAt
+            let nextAttempt = providerRetry.map { max(backoff, $0) } ?? backoff
+            pendingCloudClassifications[key] = .init(platform: platformID, item: item,
+                context: context, failures: failures, nextAttemptAt: nextAttempt)
+        } else {
+            pendingCloudClassifications.removeValue(forKey: key)
+        }
+        schedulePendingClassificationRecovery()
+    }
+
+    func clearClassificationIssue(for key: String) {
+        guard let owner = classificationIssueOwner, owner.key == key else { return }
+        classificationIssueOwner = nil
+        // Another settings/save action can replace the banner while this item
+        // waits. Recovery owns only the unchanged message it originally set.
+        if issue == owner.message {
+            issue = nil
+            onWebStateChange?()
+        }
+    }
+
+    func removePendingClassification(_ key: String) {
+        if pendingCloudClassifications.removeValue(forKey: key) != nil {
+            schedulePendingClassificationRecovery()
+        }
+    }
+
+    /// A retry consumes the previous proof before any work enters the engine
+    /// queue. A crash or cancellation after this reservation must not turn an
+    /// ambiguous dispatched attempt back into an automatic retry after restart.
+    func reserveClassificationRetry(key: String, item: NativeVideoTagsBatchItem) -> Bool {
+        guard let previous = failedCloudClassifications[key], classificationFailureStore != nil else { return false }
+        var reserved = previous
+        reserved.item = item
+        reserved.retryWithoutDispatch = false
+        reserved.retryWhenSeen = false
+        failedCloudClassifications[key] = reserved
+        guard persistFailedClassifications() else {
+            failedCloudClassifications[key] = previous
+            return false
+        }
+        return true
+    }
+
+    /// A cancelled admission can restore explicit zero-dispatch proof for this
+    /// process's observed entry. Shutdown, obsolete work and ambiguous/dispatched
+    /// cancellation keep the conservative reservation and drop transient work.
+    func settleInterruptedClassifications(platformID: String, items: [NativeVideoTagsBatchItem],
+                                           context: ClassificationRecoveryContext,
+                                           undispatchedCancellation: Bool = false) {
+        let canResume = undispatchedCancellation && !isShuttingDown && !Task.isCancelled
+            && context == classificationRecoveryContext(platformID: platformID)
+        var restoredProof = false
+        for item in items {
+            let key = Self.inFlightKey(platformID, item.entryID)
+            guard var pending = pendingCloudClassifications[key], pending.context == context else { continue }
+            if canResume, var historical = failedCloudClassifications[key] {
+                historical.item = pending.item
+                historical.retryWithoutDispatch = true
+                historical.retryWhenSeen = false
+                failedCloudClassifications[key] = historical
+                pending.nextAttemptAt = Date().addingTimeInterval(ChatGPTRecoveryPending.delay(attempt: pending.failures))
+                pendingCloudClassifications[key] = pending
+                restoredProof = true
+            } else {
+                pendingCloudClassifications.removeValue(forKey: key)
+            }
+        }
+        if restoredProof { persistFailedClassifications() }
+        schedulePendingClassificationRecovery()
+    }
+
+    func runActiveVideoClassification(platformID: String, item: NativeVideoTagsBatchItem) async -> VideoTagsProjection? {
+        guard !isShuttingDown, !Task.isCancelled else { return nil }
+        let key = Self.inFlightKey(platformID, item.entryID)
+        if queuedClassificationContexts[key] == nil {
+            queuedClassificationContexts[key] = classificationRecoveryContext(platformID: platformID)
+        }
+        let operation = Task<VideoTagsProjection?, Never> { [weak self] in
+            guard let self else { return nil }
+            return await self.resolveClassificationChunk(platformID: platformID, [item])[item.entryID]
+        }
+        activeClassificationTasks[key] = operation
+        defer { activeClassificationTasks.removeValue(forKey: key) }
+        return await withTaskCancellationHandler(operation: { await operation.value }, onCancel: { operation.cancel() })
+    }
+
+    /// Called on local state/account changes and again before each timer drain.
+    /// Saved eligibility survives, but obsolete observed work is never dispatched.
+    func reconcilePendingClassifications() {
+        for (key, task) in activeClassificationTasks {
+            let platform = key.split(separator: "\u{1F}", maxSplits: 1).first.map(String.init) ?? ""
+            if queuedClassificationContexts[key] != classificationRecoveryContext(platformID: platform) { task.cancel() }
+        }
+        let obsolete = pendingCloudClassifications.filter { !canRecoverClassification($0.value) }.map(\.key)
+        for key in obsolete { pendingCloudClassifications.removeValue(forKey: key) }
+        schedulePendingClassificationRecovery()
+    }
+
+    /// A genuine connection/settings recovery can make the last wait obsolete.
+    /// Wake only this process's observed work; the account client still enforces
+    /// any provider cooldown before dispatch. Ordinary status polls do not call it.
+    func wakePendingClassificationRecovery() {
+        guard !isShuttingDown else { return }
+        reconcilePendingClassifications()
+        let now = Date()
+        for key in Array(pendingCloudClassifications.keys) {
+            guard pendingCloudClassifications[key]?.nextAttemptAt != nil,
+                  !inFlightVideoClassifications.contains(key) else { continue }
+            pendingCloudClassifications[key]?.nextAttemptAt = now
+        }
+        schedulePendingClassificationRecovery()
+    }
+
+    func stopPendingClassificationRecovery() {
+        classificationRecoveryTask?.cancel()
+        classificationRecoveryTask = nil
+        classificationRecoveryDeadline = nil
+        classificationRecoveryTimerID = UUID()
+        pendingCloudClassifications.removeAll()
+    }
+
+    func schedulePendingClassificationRecovery() {
+        let next = isShuttingDown ? nil : pendingCloudClassifications.compactMap { key, pending in
+            inFlightVideoClassifications.contains(key) ? nil : pending.nextAttemptAt
+        }.min()
+        if next == classificationRecoveryDeadline { return }
+        classificationRecoveryTask?.cancel()
+        classificationRecoveryTask = nil
+        classificationRecoveryDeadline = next
+        let timerID = UUID()
+        classificationRecoveryTimerID = timerID
+        guard let next else { return }
+        // Very distant provider reset dates cannot overflow nanoseconds. An
+        // early daily wake simply rechecks the still-pending deadline.
+        let delay = min(max(0, next.timeIntervalSinceNow), 86_400)
+        classificationRecoveryTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            catch { return }
+            guard let self, !self.isShuttingDown, !Task.isCancelled,
+                  self.classificationRecoveryTimerID == timerID else { return }
+            self.classificationRecoveryTask = nil
+            self.classificationRecoveryDeadline = nil
+            self.runPendingClassificationRecovery()
+        }
+    }
+
+    func runPendingClassificationRecovery(now: Date = Date()) {
+        guard !isShuttingDown else { return }
+        reconcilePendingClassifications()
+        let due = pendingCloudClassifications.filter { key, pending in
+            !inFlightVideoClassifications.contains(key) && pending.nextAttemptAt.map { $0 <= now } == true
+        }.map(\.key).sorted()
+        var ready: [String: [NativeVideoTagsBatchItem]] = [:]
+        for key in due {
+            guard var pending = pendingCloudClassifications[key], canRecoverClassification(pending) else { continue }
+            let item = pending.item
+            if let cached = coordinator?.cachedVideoTags(platformID: pending.platform, entryID: item.entryID,
+                input: .init(title: item.title, summary: item.summary, text: item.text,
+                             entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) {
+                pendingCloudClassifications.removeValue(forKey: key)
+                if failedCloudClassifications.removeValue(forKey: key) != nil { persistFailedClassifications() }
+                clearClassificationIssue(for: key)
+                broadcastResolvedVideoTags(platformID: pending.platform, entryID: item.entryID, projection: cached)
+                continue
+            }
+            guard failedCloudClassifications[key]?.retryWithoutDispatch == true else {
+                pendingCloudClassifications.removeValue(forKey: key)
+                continue
+            }
+            guard reserveClassificationRetry(key: key, item: item) else {
+                pending.failures = min(pending.failures + 1, 5)
+                pending.nextAttemptAt = Date().addingTimeInterval(ChatGPTRecoveryPending.delay(attempt: pending.failures))
+                pendingCloudClassifications[key] = pending
+                continue
+            }
+            pending.nextAttemptAt = nil
+            pendingCloudClassifications[key] = pending
+            ready[pending.platform, default: []].append(item)
+        }
+        for platform in ready.keys.sorted() { queueVideoClassification(platformID: platform, items: ready[platform] ?? []) }
+        schedulePendingClassificationRecovery()
+    }
+}

@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "Переместить вниз",
   "classifier.navigation.dragReorder": "Перетащите, чтобы изменить порядок",
   "classifier.createType.title": "Новая группа классификатор",
-  "classifier.createType.copy": "Группа размечает платформы собственным деревом тегов; каждая платформа входит только в одну группу. Выберите платформы сейчас: позже их нельзя будет изменить. Изначально используются сбалансированные настройки модели без инструкций.",
+  "classifier.createType.copy": "У каждой группы есть собственное дерево тегов. Выберите любые платформы и типы контента сейчас или оставьте их невыбранными и добавьте позже. Платформа может входить только в одну группу одновременно.",
   "classifier.createType.platformLabel": "Платформы",
   "classifier.createType.platformRequired": "Выберите хотя бы одну платформу.",
   "classifier.createType.nameLabel": "Название группы",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "в {name}",
   "classifier.bridge.platformsFixed": "Платформы фиксируются при создании группы.",
   "classifier.common.cancel": "Отмена",
-  "classifier.bridge.noApplicablePlatform": "Выберите платформу",
+  "classifier.bridge.noApplicablePlatform": "Нет платформ",
   "classifier.bridge.platformDataBound": "Провайдер данных платформы: {profile}",
   "classifier.bridge.platformDataMissingKey": "На устройстве не настроен ключ API {platform}.",
   "classifier.bridge.recordingOff": "Запись для платформы отключена (Активность → Запись), поэтому теги не назначаются.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · Слабая зацепка",
   "classifier.tagging.confidence.3": "3 · Правдоподобный вывод",
   "classifier.tagging.confidence.4": "4 · Сильное подтверждение",
-  "classifier.tagging.confidence.5": "5 · Явное или решающее подтверждение"
+  "classifier.tagging.confidence.5": "5 · Явное или решающее подтверждение",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT временно ограничивает частоту запросов. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "Использование плана ChatGPT недоступно или достигло лимита. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "Войдите в ChatGPT снова. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT отказал учетной записи в доступе для этого запроса. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT отклонил этот запрос. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT временно недоступен. ({details})",
+  "classifier.cloud.recoveryHint": "Еще не отправленные запросы возобновляются автоматически. После ответа в неверном формате повторная попытка происходит, когда видео появляется снова. Команда «Повторить» разрешает повторять остальные неудачные запросы при новом появлении видео, не обрабатывая заново сохраненные видео."
 }

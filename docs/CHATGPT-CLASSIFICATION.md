@@ -1,6 +1,6 @@
 # ChatGPT connection and tagging
 
-Current behavior (2026-10-28): tagging groups choose exactly one explicit
+Current source behavior (2026-11-30): tagging groups choose exactly one explicit
 connection and model from ChatGPT subscription, OpenAI API, Gemini API, or Grok
 API. Search is enabled for every request. A group's confidence cutoff defaults
 to 4; there is no tag-count target. The correction-example prompt path can
@@ -8,15 +8,42 @@ include up to three related, current human-corrected titles and their final tag
 names from the same group and platform, but remains dormant after a mixed
 100-title comparison. Correction notes are excluded. The correction itself
 remains authoritative and existing cached results are kept. The
-tagging request has no fixed app deadline. Each of the four AI connections has
-its own retry interval and total attempt count (defaults: 60 seconds and three
-attempts). Only temporary network errors and HTTP 408/5xx are retried
-automatically; quota/authentication errors, malformed replies and exhausted
-attempts leave new items unresolved for manual Retry. Every dispatched attempt
-counts against applicable usage limits. These controls do not change the
-separate model-list, sign-in or custom-rule request limits. The
+tagging request has no fixed app deadline. API-key connections retain their own
+retry interval and total attempts. ChatGPT subscription uses the recovery rules
+below. Every dispatched attempt counts against applicable usage limits. The
+separate model-list, sign-in and custom-rule limits remain unchanged. The
 historical implementation notes below describe the initial ChatGPT rollout;
 retired Local, search-switch, strictness and count controls are not current UI.
+
+## Subscription failure recovery
+
+Only a failure explicitly marked as occurring before model dispatch is eligible
+for continuous recovery. The app uses one timer with 2, 5, 10, 30 and then
+60-second delays, without an attempt limit. It retains only encountered entries
+in memory; saved failures are never enumerated into work on startup, sign-in,
+model refresh or Retry. The existing bridge reports observations and new
+appearances, but not disappearance; pending entries may continue recovering
+when their original browser page has navigated away. Pausing/deleting the group,
+changing its model, identity, tree or tagging rules, disabling tagging and quitting
+invalidate obsolete pending work. Known recovery events wake observed work;
+the account still enforces its server cooldown before dispatch.
+
+HTTP rate limits create an account-wide cooldown, honoring Retry-After. After the
+cooldown, one request can run; every four successful requests increase concurrency
+by one until the configured maximum. A success from an older parallel request
+cannot clear a newer cooldown. Safe HTTP status, provider code, request ID and
+retry time are retained; response bodies, provider messages and credentials are
+not diagnostic fields. OAuth invalid_grant/invalid_token/invalid_client and
+access denial require account action instead of repeated token renewal.
+
+A malformed completed answer ends that attempt immediately. It is eligible for
+another request only when the browser reports a later newAppearance. Ordinary
+polling does not count. Valid empty results are successful, and unavailable
+videos remain unavailable. A dispatched timeout, interrupted stream or other
+ambiguous provider failure is not continuously replayed: token use is unknown.
+Explicit Retry arms those failures for later appearances, including an old failed
+video encountered again, without dispatching the old backlog. Subscription
+attempt-count controls are retired; old persisted values do not control recovery.
 
 ## Historical initial rollout
 

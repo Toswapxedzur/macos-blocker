@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "Aşağı taşı",
   "classifier.navigation.dragReorder": "Yeniden sıralamak için sürükleyin",
   "classifier.createType.title": "Yeni Sınıflandırıcı grubu",
-  "classifier.createType.copy": "Bir grup, platformlarını kendi etiket ağacını kullanarak etiketler; her platform yalnızca bir gruba ait olabilir. Platformlarını şimdi seçin; oluşturulduktan sonra değiştirilemez. Dengeli model ayarlarıyla ve etiketleme talimatı olmadan başlar.",
+  "classifier.createType.copy": "Her grubun kendi etiket ağacı vardır. İstediğiniz platformları ve içerik türlerini şimdi seçin veya seçmeden bırakıp daha sonra ekleyin. Bir platform aynı anda yalnızca bir gruba ait olabilir.",
   "classifier.createType.platformLabel": "Platformlar",
   "classifier.createType.platformRequired": "En az bir platform seçin.",
   "classifier.createType.nameLabel": "Grup adı",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "{name} grubunda",
   "classifier.bridge.platformsFixed": "Grup oluşturulduğunda platformlar sabitlenir.",
   "classifier.common.cancel": "İptal",
-  "classifier.bridge.noApplicablePlatform": "Bir platform seçin",
+  "classifier.bridge.noApplicablePlatform": "Platform yok",
   "classifier.bridge.platformDataBound": "Platform veri sağlayıcısı: {profile}",
   "classifier.bridge.platformDataMissingKey": "Bu cihazda {platform} API anahtarı yapılandırılmamış.",
   "classifier.bridge.recordingOff": "Bu platform için kayıt kapalı (Etkinlik → Kayıt); bu nedenle etiketlenmiyor.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · Zayıf ipucu",
   "classifier.tagging.confidence.3": "3 · Makul çıkarım",
   "classifier.tagging.confidence.4": "4 · Güçlü destek",
-  "classifier.tagging.confidence.5": "5 · Açık veya belirleyici destek"
+  "classifier.tagging.confidence.5": "5 · Açık veya belirleyici destek",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT istek hızını geçici olarak sınırlıyor. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "ChatGPT planı kullanımı şu anda mümkün değil veya kullanım sınırına ulaşıldı. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "ChatGPT’de yeniden oturum açın. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT bu istek için hesabın erişimini reddetti. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT bu isteği reddetti. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT geçici olarak kullanılamıyor. ({details})",
+  "classifier.cloud.recoveryHint": "Henüz gönderilmemiş istekler otomatik olarak sürdürülür. Geçersiz biçimli yanıtlardan sonra yalnızca video yeniden göründüğünde tekrar denenir. Yeniden dene, kaydedilmiş videoları topluca yeniden işlemeden diğer başarısız isteklerin de video yeniden göründüğünde denenmesini sağlar."
 }

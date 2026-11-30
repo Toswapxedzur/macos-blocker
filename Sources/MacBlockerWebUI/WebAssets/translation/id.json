@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "Pindahkan ke bawah",
   "classifier.navigation.dragReorder": "Seret untuk mengurutkan ulang",
   "classifier.createType.title": "Grup pengklasifikasi baru",
-  "classifier.createType.copy": "Grup memberi tag pada platform menggunakan pohon tag sendiri; satu platform hanya dapat dimiliki satu grup. Pilih platform sekarang—pilihan ini tidak dapat diubah setelah dibuat. Grup dimulai dengan setelan model Seimbang dan tanpa instruksi penandaan.",
+  "classifier.createType.copy": "Setiap grup memiliki pohon tag sendiri. Pilih platform dan jenis konten apa pun sekarang, atau biarkan tidak dipilih dan tambahkan nanti. Satu platform hanya dapat menjadi bagian dari satu grup pada satu waktu.",
   "classifier.createType.platformLabel": "Platform",
   "classifier.createType.platformRequired": "Pilih setidaknya satu platform.",
   "classifier.createType.nameLabel": "Nama grup",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "di {name}",
   "classifier.bridge.platformsFixed": "Platform ditetapkan saat grup dibuat.",
   "classifier.common.cancel": "Batal",
-  "classifier.bridge.noApplicablePlatform": "Pilih platform",
+  "classifier.bridge.noApplicablePlatform": "Tidak ada platform",
   "classifier.bridge.platformDataBound": "Penyedia data platform: {profile}",
   "classifier.bridge.platformDataMissingKey": "Kunci API {platform} belum dikonfigurasi di perangkat ini.",
   "classifier.bridge.recordingOff": "Perekaman nonaktif untuk platform ini (Aktivitas → Perekaman), sehingga konten tidak diberi tag.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · Petunjuk lemah",
   "classifier.tagging.confidence.3": "3 · Inferensi yang masuk akal",
   "classifier.tagging.confidence.4": "4 · Dukungan kuat",
-  "classifier.tagging.confidence.5": "5 · Dukungan eksplisit atau menentukan"
+  "classifier.tagging.confidence.5": "5 · Dukungan eksplisit atau menentukan",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT sedang membatasi laju permintaan untuk sementara. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "Penggunaan paket ChatGPT tidak tersedia atau telah mencapai batasnya. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "Masuk kembali ke ChatGPT. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT menolak akses akun untuk permintaan ini. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT menolak permintaan ini. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT tidak tersedia untuk sementara. ({details})",
+  "classifier.cloud.recoveryHint": "Permintaan yang belum dikirim dilanjutkan kembali secara otomatis. Jawaban dengan format tidak valid dicoba ulang saat video muncul lagi. Coba ulang mengizinkan kegagalan lain dicoba saat videonya muncul lagi, tanpa memproses ulang video yang tersimpan."
 }

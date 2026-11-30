@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "ย้ายลง",
   "classifier.navigation.dragReorder": "ลากเพื่อเรียงลำดับใหม่",
   "classifier.createType.title": "กลุ่ม ตัวจัดประเภท ใหม่",
-  "classifier.createType.copy": "กลุ่มติดแท็กแพลตฟอร์มด้วยต้นไม้แท็กของตัวเอง แพลตฟอร์มหนึ่งอยู่ได้เพียงกลุ่มเดียว เลือกแพลตฟอร์มตอนนี้ เพราะเปลี่ยนภายหลังไม่ได้ เริ่มต้นด้วยการตั้งค่าโมเดลสมดุลและไม่มีคำแนะนำการติดแท็ก",
+  "classifier.createType.copy": "แต่ละกลุ่มมีต้นไม้แท็กของตัวเอง เลือกแพลตฟอร์มและประเภทเนื้อหาที่ต้องการตอนนี้ หรือปล่อยไว้โดยยังไม่เลือกแล้วค่อยเพิ่มภายหลัง แพลตฟอร์มหนึ่งอยู่ได้เพียงกลุ่มเดียวในแต่ละครั้ง",
   "classifier.createType.platformLabel": "แพลตฟอร์ม",
   "classifier.createType.platformRequired": "เลือกแพลตฟอร์มอย่างน้อยหนึ่งรายการ",
   "classifier.createType.nameLabel": "ชื่อกลุ่ม",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "ใน {name}",
   "classifier.bridge.platformsFixed": "แพลตฟอร์มจะกำหนดตายตัวเมื่อสร้างกลุ่ม",
   "classifier.common.cancel": "ยกเลิก",
-  "classifier.bridge.noApplicablePlatform": "เลือกแพลตฟอร์ม",
+  "classifier.bridge.noApplicablePlatform": "ไม่มีแพลตฟอร์ม",
   "classifier.bridge.platformDataBound": "ผู้ให้บริการข้อมูลแพลตฟอร์ม: {profile}",
   "classifier.bridge.platformDataMissingKey": "ไม่ได้ตั้งค่าคีย์ API ของ {platform} ในอุปกรณ์นี้",
   "classifier.bridge.recordingOff": "ปิดการบันทึกสำหรับแพลตฟอร์มนี้ (กิจกรรม → การบันทึก) จึงไม่มีการติดแท็ก",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · เบาะแสอ่อน",
   "classifier.tagging.confidence.3": "3 · อนุมานได้อย่างสมเหตุผล",
   "classifier.tagging.confidence.4": "4 · มีหลักฐานสนับสนุนมาก",
-  "classifier.tagging.confidence.5": "5 · มีหลักฐานชัดเจนหรือชี้ขาด"
+  "classifier.tagging.confidence.5": "5 · มีหลักฐานชัดเจนหรือชี้ขาด",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT กำลังจำกัดอัตราคำขอชั่วคราว ({details})",
+  "classifier.notice.chatGPTUsageLimit": "การใช้งานแพ็กเกจ ChatGPT ไม่พร้อมใช้งานหรือถึงขีดจำกัดแล้ว ({details})",
+  "classifier.notice.chatGPTSignInRequired": "ลงชื่อเข้าใช้ ChatGPT อีกครั้ง ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT ปฏิเสธการเข้าถึงของบัญชีสำหรับคำขอนี้ ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT ปฏิเสธคำขอนี้ ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT ไม่พร้อมใช้งานชั่วคราว ({details})",
+  "classifier.cloud.recoveryHint": "คำขอที่ยังไม่ได้ส่งจะกลับมาทำงานต่อโดยอัตโนมัติ หากคำตอบมีรูปแบบไม่ถูกต้อง จะลองใหม่เมื่อวิดีโอปรากฏอีกครั้ง การลองอีกครั้งจะอนุญาตให้คำขอที่ล้มเหลวอื่นลองใหม่เมื่อวิดีโอปรากฏอีก โดยไม่ประมวลผลวิดีโอที่บันทึกไว้ซ้ำทั้งหมด"
 }

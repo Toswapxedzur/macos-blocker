@@ -37,7 +37,8 @@ struct ChatGPTClassificationEngine: BatchClassificationEngine {
         do { plan = try Self.prepare(batch, configuration: configuration) }
         catch { throw ChatGPTClassificationFailure(underlying: error, dispatched: false) }
         let text = try await client.classify(configuration: configuration, request: plan)
-        return try Self.parse(text, requests: batch)
+        do { return try Self.parse(text, requests: batch) }
+        catch { throw ChatGPTClassificationFailure(underlying: error, dispatched: true) }
     }
 
     static func prepare(_ requests: [LLMClassificationRequest], configuration: ChatGPTClassificationSettings) throws -> ChatGPTPlanProtocol.Request {

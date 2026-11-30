@@ -11,7 +11,7 @@ window.runChatGPTTests = async () => {
   expect(q(provider+'[data-field="providerModel"]').value==='','new group requires an explicit ChatGPT model');
   change(provider+'[data-field="providerModel"]','chatgpt:fixture-a');await tick();
   const selected=commands.filter(message=>message.action==='saveClassificationProvider').at(-1);
-  expect(selected?.data.typeID==='group-1' && selected.data.reasoningEffort==='low' && !('searchEnabled' in selected.data),'provider selection sends group identity and explicit reasoning without a retired search switch');
+  expect(selected?.data.typeID==='group-1' && selected.data.reasoningEffort==='medium' && !('searchEnabled' in selected.data),'provider selection sends group identity and the current medium default without a retired search switch');
   expect(testState.assets.classifierTypes[0].classificationProvider==='chatGPT','selecting an account model persists the optional provider');
   expect(!q('[data-tagging-section] .dial-card-grid') && !q('[data-tagging-section] [data-action="downloadModel"]'),'cloud group hides local downloads and model tiers');
   expect(q('[data-tagging-section] [data-field="minimumConfidence"]').value==='4' && q('[data-tagging-section] [data-field="houseRules"]'),'cloud group retains confidence and house rules');
@@ -31,9 +31,8 @@ window.runChatGPTTests = async () => {
   expect(testState.assets.chatGPT.dailyRequestLimit===42,'daily cap autosaves from its own settings form');
   change('[data-form-id="chatgpt-limit-form"] [data-field="dailyRequestLimit"]','');await tick();
   expect(testState.assets.chatGPT.dailyRequestLimit===null,'blank daily cap restores provider limits');
-  change('[data-form-id="chatgpt-retry-form"] [data-field="retryIntervalSeconds"]','90');await tick();
-  change('[data-form-id="chatgpt-retry-form"] [data-field="retryMaximumAttempts"]','2');await tick();
-  expect(testState.assets.chatGPT.retryIntervalSeconds===90 && testState.assets.chatGPT.retryMaximumAttempts===2,'subscription retry policy saves per connection');
+  expect(!q('[data-form-id="chatgpt-retry-form"]'), 'subscription attempt controls are retired');
+  expect(q('[data-chatgpt-account]').textContent.includes('Malformed answers retry when the video appears again'), 'subscription explains appearance-based malformed recovery');
   testState.assets.chatGPT.needsRetry=true;testState.assets.chatGPT.failedItems=2;pushSnapshot();await tick();
   q('[data-chatgpt-account] [data-action="retryChatGPTClassifications"]').click();
   expect(commands.at(-1).action==='retryChatGPTClassifications','failure recovery is an explicit retry action');

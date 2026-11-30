@@ -13,9 +13,11 @@ struct FailedCloudClassification: Codable {
     var platform: String
     var item: NativeVideoTagsBatchItem
     var code: NativeVideoTagsFailureCode
-    /// Explicit Retry permits a later visible occurrence to try this entry
-    /// once; failures never replay just because Vault reconnects or restarts.
+    /// Explicit Retry or a completed malformed answer permits one attempt on
+    /// a later appearance. Missing flags from older files remain conservative.
     var retryWhenSeen: Bool? = nil
+    /// Only a request proven not to have reached the model may wait for
+    /// automatic recovery. Loading this flag never activates saved work.
     var retryWithoutDispatch: Bool? = nil
 }
 
@@ -104,11 +106,22 @@ final class VaultClassifierViewModel: ObservableObject {
     @Published var chatGPTStatus = ChatGPTAccountStatus()
     var failedCloudClassifications: [String: FailedCloudClassification] = [:]
     var classificationFailureStore: ClassificationFailureStore?
+    var pendingCloudClassifications: [String: PendingCloudClassification] = [:]
+    var queuedClassificationContexts: [String: ClassificationRecoveryContext] = [:]
+    var latestCloudClassificationContexts: [String: ClassificationRecoveryContext] = [:]
+    var activeClassificationTasks: [String: Task<VideoTagsProjection?, Never>] = [:]
+    var classificationRecoveryTask: Task<Void, Never>?
+    var classificationRecoveryDeadline: Date?
+    var classificationRecoveryTimerID = UUID()
+    var classificationIssueOwner: (key: String, message: String)?
     private var shutdownTask: Task<Void, Never>?
 
     func shutdown() async {
         if let shutdownTask { await shutdownTask.value; return }
         isShuttingDown = true
+        stopPendingClassificationRecovery()
+        let activeClassifications = Array(activeClassificationTasks.values)
+        activeClassifications.forEach { $0.cancel() }
         onWebStateChange = nil
         sharedHubClient?.onRequest = nil
         sharedHubClient?.onStateChange = nil
@@ -117,9 +130,13 @@ final class VaultClassifierViewModel: ObservableObject {
         let task = Task { [self] in
             let closeCloud = Task { await chatGPTClient?.shutdown(); await apiKeyClassificationClient?.shutdown() }
             await classificationCoalescer.shutdown()
+            for active in activeClassifications { _ = await active.value }
             await closeCloud.value
             coordinator?.setCloudEngineResolver(nil)
             inFlightVideoClassifications.removeAll(); latestCloudClassificationInputs.removeAll()
+            queuedClassificationContexts.removeAll()
+            latestCloudClassificationContexts.removeAll()
+            activeClassificationTasks.removeAll()
             LocalStateFile.flushAllPendingWrites()
         }
         shutdownTask = task
@@ -281,6 +298,7 @@ final class VaultClassifierViewModel: ObservableObject {
         let previous = localState
         localState = coordinator?.snapshot()
         reconcileProviderModelCatalogs()
+        reconcilePendingClassifications()
         if Self.browserStateChanged(from: previous, to: localState) {
             sharedHubClient?.broadcast(operation: SharedBrowserBridgeOperation.classifierStateUpdatedBroadcast, body: [:] as [String: String])
         }

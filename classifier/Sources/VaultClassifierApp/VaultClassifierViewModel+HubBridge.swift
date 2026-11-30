@@ -61,18 +61,41 @@ extension VaultClassifierViewModel {
 
     func heldFailure(platformID: String, item: NativeVideoTagsBatchItem) -> FailedCloudClassification? {
         let key = Self.inFlightKey(platformID, item.entryID)
+        if inFlightVideoClassifications.contains(key) { return nil }
         guard let failure = failedCloudClassifications[key] else { return nil }
-        guard item.newAppearance == true,
-              failure.retryWhenSeen == true || failure.retryWithoutDispatch == true else { return failure }
-        failedCloudClassifications.removeValue(forKey: key)
-        if persistFailedClassifications() { return nil }
-        failedCloudClassifications[key] = failure
-        return failure
+        if coordinator?.cachedVideoTags(platformID: platformID, entryID: item.entryID,
+            input: .init(title: item.title, summary: item.summary, text: item.text,
+                         entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) != nil {
+            removePendingClassification(key)
+            failedCloudClassifications.removeValue(forKey: key)
+            persistFailedClassifications()
+            clearClassificationIssue(for: key)
+            return nil
+        }
+        if failure.retryWithoutDispatch == true {
+            observeUndispatchedFailure(platformID: platformID, item: item)
+            return nil
+        }
+        guard item.newAppearance == true, failure.retryWhenSeen == true else { return failure }
+        return reserveClassificationRetry(key: key, item: item) ? nil : failure
     }
 
     static func taggingFailureCode(_ error: Error) -> NativeVideoTagsFailureCode {
         if let failure = error as? ChatGPTClassificationFailure {
             return taggingFailureCode(failure.underlying)
+        }
+        if let pending = error as? ChatGPTRecoveryPending {
+            return taggingFailureCode(pending.underlying)
+        }
+        if let failure = error as? ChatGPTProviderFailure {
+            switch failure.kind {
+            case .rateLimited: return .rateLimited
+            case .usageLimit: return .limitReached
+            case .signInRequired: return .signInRequired
+            case .accessDenied: return .accessDenied
+            case .requestRejected: return .requestRejected
+            case .serviceUnavailable: return .serviceUnavailable
+            }
         }
         if let failure = error as? CloudClassificationError {
             switch failure {
@@ -108,21 +131,27 @@ extension VaultClassifierViewModel {
     }
 
     func queueVideoClassification(platformID: String, items: [NativeVideoTagsBatchItem]) {
-        guard !isShuttingDown else { return }
-        if coordinator?.snapshot().workspaceCatalog.classifierTypes.contains(where: { $0.applicablePlatformIDs.contains(platformID) }) == true {
-            for item in items {
-                let key = Self.inFlightKey(platformID, item.entryID)
-                if var previous = latestCloudClassificationInputs[key] {
-                    var incoming = item
-                    previous.newAppearance = nil
-                    incoming.newAppearance = nil
-                    if previous == incoming { continue }
-                }
-                latestCloudClassificationInputs[key] = item
+        guard !isShuttingDown, let context = classificationRecoveryContext(platformID: platformID) else { return }
+        reconcilePendingClassifications()
+        var fresh: [NativeVideoTagsBatchItem] = []
+        for var item in items {
+            guard coordinator?.permitsNewClassification(platformID: platformID,
+                entryID: item.entryID, entryType: item.entryType) == true else { continue }
+            // Appearance authorizes release of a held failure, not a second
+            // inference when otherwise identical evidence is already in flight.
+            item.newAppearance = nil
+            let key = Self.inFlightKey(platformID, item.entryID)
+            if var pending = pendingCloudClassifications[key] {
+                pending.item = item
+                pendingCloudClassifications[key] = pending
+                if pending.nextAttemptAt != nil && !inFlightVideoClassifications.contains(key) { continue }
             }
-        }
-        let fresh = items.filter {
-            inFlightVideoClassifications.insert(Self.inFlightKey(platformID, $0.entryID)).inserted
+            latestCloudClassificationInputs[key] = item
+            latestCloudClassificationContexts[key] = context
+            if inFlightVideoClassifications.insert(key).inserted {
+                queuedClassificationContexts[key] = context
+                fresh.append(item)
+            }
         }
         guard !fresh.isEmpty else { return }
         // Hand the items to the coalescing queue at the engine boundary. Requests
@@ -141,8 +170,8 @@ extension VaultClassifierViewModel {
                 let item = chunk[next]
                 next += 1
                 group.addTask { [weak self] in
-                    let result = await self?.resolveClassificationChunk(platformID: platformID, [item])
-                    return (item, result?[item.entryID])
+                    let result = await self?.runActiveVideoClassification(platformID: platformID, item: item)
+                    return (item, result)
                 }
             }
             let limit = coordinator?.snapshot().settings.maximumConcurrentTaggingRequests ?? ClassifierSettings.defaultMaximumConcurrentTaggingRequests
@@ -152,20 +181,40 @@ extension VaultClassifierViewModel {
                 active -= 1
                 let key = Self.inFlightKey(platformID, item.entryID)
                 inFlightVideoClassifications.remove(key)
+                let queuedContext = queuedClassificationContexts.removeValue(forKey: key)
+                let latest = latestCloudClassificationInputs.removeValue(forKey: key)
+                let latestContext = latestCloudClassificationContexts.removeValue(forKey: key)
+                let currentContext = classificationRecoveryContext(platformID: platformID)
                 if isShuttingDown || Task.isCancelled {
-                    latestCloudClassificationInputs[key] = nil
-                } else if let latest = latestCloudClassificationInputs[key], latest != item {
-                    latestCloudClassificationInputs[key] = nil
+                    removePendingClassification(key)
+                } else if queuedContext != nil && queuedContext != currentContext {
+                    if pendingCloudClassifications[key]?.context == queuedContext { removePendingClassification(key) }
+                    // A browser observation made after the settings change is
+                    // current work; the obsolete queued observation is dropped.
+                    if let latest, currentContext != nil, latestContext == currentContext {
+                        queueVideoClassification(platformID: platformID, items: [latest])
+                    }
+                } else if let latest, latest != item, projection != nil {
                     queueVideoClassification(platformID: platformID, items: [latest])
                 } else {
-                    latestCloudClassificationInputs[key] = nil
                     if let projection {
+                        removePendingClassification(key)
                         if failedCloudClassifications.removeValue(forKey: key) != nil { persistFailedClassifications() }
                         broadcastResolvedVideoTags(platformID: platformID, entryID: item.entryID, projection: projection)
+                    } else if pendingCloudClassifications[key] != nil {
+                        if let latest { pendingCloudClassifications[key]?.item = latest }
+                        broadcastRetryingVideoTags(platformID: platformID, entryIDs: [item.entryID])
                     } else if let failure = failedCloudClassifications[key] {
+                        // Better metadata arriving during a failed attempt must
+                        // not turn a malformed answer into an immediate retry.
+                        if let latest, latest != failure.item {
+                            failedCloudClassifications[key]?.item = latest
+                            persistFailedClassifications()
+                        }
                         broadcastFailedVideoTags(platformID: platformID, entryID: item.entryID, code: failure.code)
                     }
                 }
+                schedulePendingClassificationRecovery()
                 let currentLimit = coordinator?.snapshot().settings.maximumConcurrentTaggingRequests ?? limit
                 if next < chunk.count && active < currentLimit { enqueue(); active += 1 }
             }
@@ -176,7 +225,14 @@ extension VaultClassifierViewModel {
     /// Resolves the chunk before delivery; retries and persisted model decisions
     /// still belong to the coordinator, while terminal replies are transient.
     func resolveClassificationChunk(platformID: String, _ chunk: [NativeVideoTagsBatchItem]) async -> [String: VideoTagsProjection] {
-        guard !isShuttingDown, !Task.isCancelled, let coordinator else { return [:] }
+        guard !isShuttingDown, !Task.isCancelled, let coordinator,
+              let context = classificationRecoveryContext(platformID: platformID) else { return [:] }
+        // Recovery work can wait behind another group in the coalescer. Never
+        // dispatch an old observation under newly changed group/model settings.
+        guard chunk.allSatisfy({ item in
+            let queued = queuedClassificationContexts[Self.inFlightKey(platformID, item.entryID)]
+            return queued == nil || queued == context
+        }) else { return [:] }
         let inputs = chunk.map {
             VideoClassificationPipeline.Input(
                 title: $0.title, summary: $0.summary, text: $0.text, entryID: $0.entryID, creatorID: $0.creatorID,
@@ -185,29 +241,37 @@ extension VaultClassifierViewModel {
         var projections: [String: VideoTagsProjection]
         do { projections = try await coordinator.classifyVideos(platformID: platformID, items: inputs) }
         catch {
-            if error is CancellationError || isShuttingDown || Task.isCancelled { return [:] }
+            let cancelled = Self.classificationUnderlyingError(error) is CancellationError
+            if cancelled || isShuttingDown || Task.isCancelled
+                || context != classificationRecoveryContext(platformID: platformID) {
+                settleInterruptedClassifications(platformID: platformID, items: chunk, context: context,
+                    undispatchedCancellation: cancelled && (error as? ChatGPTClassificationFailure)?.dispatched == false)
+                return [:]
+            }
             projections = [:]
-            issue = error.localizedDescription
-            let code = Self.taggingFailureCode(error)
             for item in chunk {
                 if let saved = coordinator.cachedVideoTags(platformID: platformID, entryID: item.entryID,
                     input: .init(title: item.title, summary: item.summary, text: item.text,
                         entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) {
                     projections[item.entryID] = saved
                 } else {
-                    failedCloudClassifications[Self.inFlightKey(platformID, item.entryID)] = .init(
-                        platform: platformID, item: item, code: code,
-                        retryWithoutDispatch: (error as? ChatGPTClassificationFailure)?.dispatched == false)
+                    recordClassificationFailure(platformID: platformID, item: item, error: error, context: context)
                 }
             }
             persistFailedClassifications()
             onWebStateChange?()
         }
-        guard !isShuttingDown, !Task.isCancelled else { return [:] }
-        guard !isShuttingDown, !Task.isCancelled, coordinator.enabledClassificationPlatformIDs().contains(platformID) else { return [:] }
+        guard !isShuttingDown, !Task.isCancelled,
+              context == classificationRecoveryContext(platformID: platformID) else {
+            settleInterruptedClassifications(platformID: platformID, items: chunk, context: context)
+            return [:]
+        }
         var removedFailure = false
         for entryID in projections.keys {
-            removedFailure = failedCloudClassifications.removeValue(forKey: Self.inFlightKey(platformID, entryID)) != nil || removedFailure
+            let key = Self.inFlightKey(platformID, entryID)
+            removePendingClassification(key)
+            clearClassificationIssue(for: key)
+            removedFailure = failedCloudClassifications.removeValue(forKey: key) != nil || removedFailure
         }
         if removedFailure { persistFailedClassifications() }
         return projections
@@ -215,6 +279,7 @@ extension VaultClassifierViewModel {
 
     func broadcastResolvedVideoTags(platformID: String, entryID: String, projection: VideoTagsProjection) {
         guard !isShuttingDown, !Task.isCancelled, coordinator?.enabledClassificationPlatformIDs().contains(platformID) == true else { return }
+        clearClassificationIssue(for: Self.inFlightKey(platformID, entryID))
         // The classifier only tags — it makes no block decision. The verdict is
         // the extension's job (its custom-rule engine reads these tags). So the
         // broadcast carries tags + confidence only; feed/page default to allow.

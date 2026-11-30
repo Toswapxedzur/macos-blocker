@@ -71,9 +71,14 @@ extension VaultClassifierViewModel {
             "needsRetry": chatGPTStatus.needsRetry, "failedItems": failedCloudClassifications.count,
             "needsWelcome": chatGPTStatus.needsWelcome,
             "issue": chatGPTStatus.issue ?? NSNull(),
+            "recoveryAt": chatGPTStatus.recoveryAt.map { $0.timeIntervalSince1970 * 1000 } as Any? ?? NSNull(),
+            "lastProviderFailure": chatGPTStatus.lastProviderFailure.map {
+                ["status": $0.statusCode, "code": $0.code as Any? ?? NSNull(),
+                 "requestID": $0.requestID as Any? ?? NSNull(), "kind": $0.kind.rawValue,
+                 "at": chatGPTStatus.lastProviderFailureAt.map { $0.timeIntervalSince1970 * 1000 } as Any? ?? NSNull(),
+                 "retryAfter": $0.retryAfter.map { $0.timeIntervalSince1970 * 1000 } as Any? ?? NSNull()] as [String: Any]
+            } as Any? ?? NSNull(),
             "dailyRequestLimit": state?.settings.chatGPTDailyRequestLimit.map { $0 as Any } ?? NSNull(),
-            "retryIntervalSeconds": state?.settings.chatGPTRetryPolicy.intervalSeconds ?? 60,
-            "retryMaximumAttempts": state?.settings.chatGPTRetryPolicy.maximumAttempts ?? 3,
             "models": chatGPTStatus.models.map { ["id": $0.identifier, "name": $0.displayName] }] as [String: Any]
         var classificationCapabilities: [String: Any] = [:]
         func capability(_ provider: APIKeyProviderType?, _ model: String) -> [String: Any] {
@@ -335,12 +340,6 @@ extension VaultClassifierViewModel {
                 let raw = try webOptionalString(data, key: "dailyRequestLimit", limit: 12)
                 guard raw == nil || Int(raw!) != nil else { throw WebBridgeInputError.invalidChoice("daily request limit") }
                 try saveChatGPTUsageLimit(raw.flatMap(Int.init))
-            case "saveChatGPTRetryPolicy":
-                guard let interval = Int(try webString(data, key: "retryIntervalSeconds", limit: 8)),
-                      let attempts = Int(try webString(data, key: "retryMaximumAttempts", limit: 3)) else {
-                    throw WebBridgeInputError.invalidChoice("tagging retry policy")
-                }
-                try saveChatGPTRetryPolicy(.init(intervalSeconds: interval, maximumAttempts: attempts))
             case "saveClassificationProvider":
                 guard let effort = ClassificationReasoningEffort(rawValue: try webString(data, key: "reasoningEffort", limit: 32)) else { throw WebBridgeInputError.invalidChoice("reasoning effort") }
                 try saveClassificationProvider(typeID: webString(data, key: "typeID", limit: 256),

@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "Omlaag",
   "classifier.navigation.dragReorder": "Sleep om te herordenen",
   "classifier.createType.title": "Nieuwe Classificatie-groep",
-  "classifier.createType.copy": "Een groep tagt platforms met een eigen tagboom; elk platform hoort bij één groep. Kies de platforms nu, want dit kan na aanmaak niet meer worden gewijzigd. De groep start met gebalanceerde modelinstellingen en zonder taginstructies.",
+  "classifier.createType.copy": "Elke groep heeft een eigen tagboom. Kies nu de gewenste platforms en inhoudstypen, of laat ze uitgevinkt en voeg ze later toe. Een platform kan maar bij één groep tegelijk horen.",
   "classifier.createType.platformLabel": "Platforms",
   "classifier.createType.platformRequired": "Selecteer minimaal één platform.",
   "classifier.createType.nameLabel": "Groepsnaam",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "in {name}",
   "classifier.bridge.platformsFixed": "Platforms liggen vast zodra de groep is gemaakt.",
   "classifier.common.cancel": "Annuleren",
-  "classifier.bridge.noApplicablePlatform": "Kies een platform",
+  "classifier.bridge.noApplicablePlatform": "Geen platforms",
   "classifier.bridge.platformDataBound": "Platformgegevensprovider: {profile}",
   "classifier.bridge.platformDataMissingKey": "Er is geen {platform}-API-sleutel ingesteld op dit apparaat.",
   "classifier.bridge.recordingOff": "Registratie staat uit voor dit platform (Activiteit → Recording), dus inhoud wordt niet getagd.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · Zwakke aanwijzing",
   "classifier.tagging.confidence.3": "3 · Aannemelijke gevolgtrekking",
   "classifier.tagging.confidence.4": "4 · Sterke onderbouwing",
-  "classifier.tagging.confidence.5": "5 · Expliciete of doorslaggevende onderbouwing"
+  "classifier.tagging.confidence.5": "5 · Expliciete of doorslaggevende onderbouwing",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT beperkt tijdelijk het aantal verzoeken per tijdseenheid. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "Gebruik van het ChatGPT-abonnement is niet beschikbaar of heeft de limiet bereikt. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "Meld je opnieuw aan bij ChatGPT. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT heeft accounttoegang voor dit verzoek geweigerd. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT heeft dit verzoek afgewezen. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT is tijdelijk niet beschikbaar. ({details})",
+  "classifier.cloud.recoveryHint": "Nog niet verzonden verzoeken worden automatisch hervat. Na antwoorden met een ongeldig formaat wordt opnieuw geprobeerd wanneer de video weer verschijnt. Opnieuw proberen maakt andere mislukte verzoeken opnieuw mogelijk bij het verschijnen van de video, zonder opgeslagen video’s opnieuw te verwerken."
 }

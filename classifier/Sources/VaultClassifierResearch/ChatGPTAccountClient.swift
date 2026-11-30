@@ -18,19 +18,27 @@ public struct ChatGPTAccountStatus: Sendable {
     public var needsRetry = false
     public var needsWelcome = false
     public var issue: String?
+    public var recoveryAt: Date?
+    public var lastProviderFailure: ChatGPTProviderFailure?
+    public var lastProviderFailureAt: Date?
 }
 
 /// Carries only whether this classification reached the model transport.
-/// A failed HTTP response does not prove zero plan usage; only undispatched
-/// work may be retried automatically when its video appears again.
+/// A failed HTTP response does not prove zero plan usage. Only undispatched
+/// work is eligible for continuous recovery without another appearance.
 public struct ChatGPTClassificationFailure: Error, LocalizedError, @unchecked Sendable {
     public let underlying: any Error
     public let dispatched: Bool
-    public init(underlying: any Error, dispatched: Bool) {
-        self.underlying = underlying
+    public let retryAt: Date?
+    public init(underlying: any Error, dispatched: Bool, retryAt: Date? = nil) {
+        self.underlying = (underlying as? ChatGPTRecoveryPending)?.underlying ?? underlying
         self.dispatched = dispatched
+        self.retryAt = retryAt ?? (underlying as? ChatGPTRecoveryPending)?.retryAt
     }
     public var errorDescription: String? { underlying.localizedDescription }
+    /// A cancelled admission can retain zero-dispatch proof without becoming a
+    /// tagging error. Callers must settle it as cancellation, not record failure.
+    public var isCancellation: Bool { underlying is CancellationError }
 }
 
 private struct ChatGPTCredential: Codable, Sendable, CustomStringConvertible {
@@ -98,20 +106,26 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
     private var credentialBusy = false
     private var classificationsInFlight = 0
     private var dailyRequestLimit: Int?
-    private var taggingRetryPolicy: TaggingRetryPolicy
-    private var failureHold = false
+    private var heldFailure: (any Error)?
+    private var cooldownUntil: Date?
+    private var cooldownFailure: (any Error)?
+    private var recoveryAttempt = 0
+    private var recoveryConcurrency: Int?
+    private var recoverySuccesses = 0
+    private var recoveryEpoch = UUID()
+    private var lastProviderFailure: ChatGPTProviderFailure?
+    private var lastProviderFailureAt: Date?
+    private let now: @Sendable () -> Date
     private var activeRequests: [UUID: Task<(String, Int?, [RuleAICitation]), Error>] = [:]
-    private var retryWaits: [UUID: Task<Void, Error>] = [:]
     private struct Usage: Codable { var schemaVersion: Int; var day: String; var requests: Int }
     private var usage: Usage
     private var welcomeAccounts: Set<String>
     private struct Welcome: Codable { let schemaVersion: Int; let accounts: Set<String> }
 
-    public init(directory: URL, dailyRequestLimit: Int? = nil, taggingRetryPolicy: TaggingRetryPolicy = .init(), maximumConcurrentClassifications: Int = ClassifierSettings.defaultMaximumConcurrentTaggingRequests, http: ChatGPTHTTPClient = .init(), onChange: @escaping @Sendable () -> Void = {}) throws {
+    public init(directory: URL, dailyRequestLimit: Int? = nil, maximumConcurrentClassifications: Int = ClassifierSettings.defaultMaximumConcurrentTaggingRequests, http: ChatGPTHTTPClient = .init(), now: @escaping @Sendable () -> Date = { Date() }, onChange: @escaping @Sendable () -> Void = {}) throws {
         let store = ChatGPTAccountStore(directory: directory)
-        self.store = store; self.http = http; self.onChange = onChange
+        self.store = store; self.http = http; self.onChange = onChange; self.now = now
         self.dailyRequestLimit = dailyRequestLimit
-        self.taggingRetryPolicy = taggingRetryPolicy.isValid ? taggingRetryPolicy : .init()
         self.maximumConcurrentClassifications = max(1, maximumConcurrentClassifications)
         if let data = try store.read("host.json") {
             let id = try JSONDecoder().decode(String.self, from: data)
@@ -130,12 +144,19 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
               (0...1_000_000).contains(savedUsage.requests) else { throw ChatGPTPlanError.invalidResponse }
         credential = savedCredential; registration = savedRegistration
         usage = savedUsage; welcomeAccounts = welcome.accounts
+        if let data = try? store.read("last-request-failure.json"),
+           let diagnostic = try? JSONDecoder().decode(ChatGPTFailureDiagnostic.self, from: data),
+           diagnostic.at.timeIntervalSinceReferenceDate.isFinite {
+            lastProviderFailure = .init(statusCode: diagnostic.statusCode, code: diagnostic.code,
+                requestID: diagnostic.requestID, retryAfter: diagnostic.retryAfter)
+            lastProviderFailureAt = diagnostic.at
+        }
     }
 
-    private static func day() -> String {
+    private static func day(_ date: Date = Date()) -> String {
         let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withFullDate]
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: Date())
+        return formatter.string(from: date)
     }
 
     public func status() -> ChatGPTAccountStatus {
@@ -144,8 +165,11 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         status.connected = credential != nil
         status.planUsageEnabled = credential?.scopes.contains(ChatGPTPlanProtocol.requiredPlanScope) == true
         status.signingIn = signInTask != nil; status.models = models; status.issue = issue
-        status.requestsToday = usage.day == Self.day() ? usage.requests : 0
-        status.needsRetry = failureHold
+        status.requestsToday = usage.day == Self.day(now()) ? usage.requests : 0
+        status.needsRetry = heldFailure != nil
+        status.recoveryAt = cooldownUntil.flatMap { $0 > now() ? $0 : nil }
+        status.lastProviderFailure = lastProviderFailure
+        status.lastProviderFailureAt = lastProviderFailureAt
         status.needsWelcome = status.planUsageEnabled && !welcomeAccounts.contains(status.accountID)
         return status
     }
@@ -218,10 +242,10 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         let connected = ChatGPTCredential(schemaVersion: 1, clientID: callback.clientID, subject: identity.subject, email: identity.email,
             accessToken: reply.access_token, refreshToken: reply.refresh_token, idToken: token,
             scopes: reply.scope?.split(separator: " ").map(String.init) ?? [],
-            expiresAt: Date().addingTimeInterval(reply.expires_in), earliestRefreshAt: reply.earliest_refresh_at.map(Date.init(timeIntervalSince1970:)))
+            expiresAt: now().addingTimeInterval(reply.expires_in), earliestRefreshAt: reply.earliest_refresh_at.map(Date.init(timeIntervalSince1970:)))
         try store.write(JSONEncoder().encode(connected), name: "account.json")
         credentialRevision = UUID()
-        credential = connected; models = []; signInTask = nil; issue = nil; failureHold = false; onChange()
+        credential = connected; models = []; signInTask = nil; issue = nil; resetRecovery(); onChange()
         try await refreshModels()
     }
 
@@ -235,20 +259,24 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
     public func disconnect() throws {
         generation = UUID(); credentialRevision = UUID(); signInGeneration = UUID(); signInTask?.cancel(); signInTask = nil
         activeRequests.values.forEach { $0.cancel() }
-        retryWaits.values.forEach { $0.cancel() }
         // The dynamic OAuth client ID is public registration metadata, not a
         // credential. Reuse it after disconnect so signing back in to the same
         // verified subject preserves the account ID saved by classifier groups.
         // Tokens are still removed, and a different subject gets a different ID.
         try store.delete("account.json")
-        credential = nil; models = []; issue = nil; failureHold = false; onChange()
+        credential = nil; models = []; issue = nil; resetRecovery(); onChange()
     }
 
     public func cancelSignIn() {
         signInGeneration = UUID(); signInTask?.cancel(); signInTask = nil; issue = nil; onChange()
     }
 
-    public func retryFailedRequests() { failureHold = false; issue = nil; onChange() }
+    public func retryFailedRequests() {
+        // Explicit Retry releases a permission hold, but cannot bypass a server cooldown.
+        heldFailure = nil
+        if cooldownUntil == nil || cooldownUntil! <= now() { issue = nil }
+        onChange()
+    }
     public func acknowledgePlanUsage() throws {
         guard let credential, credential.scopes.contains(ChatGPTPlanProtocol.requiredPlanScope) else { return }
         var next = welcomeAccounts; next.insert(credential.accountID)
@@ -256,20 +284,53 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         try store.write(JSONEncoder().encode(Welcome(schemaVersion: 1, accounts: next)), name: "welcome.json")
         welcomeAccounts = next; onChange()
     }
-    private static func holdsConnection(_ error: Error) -> Bool {
-        if let cloud = error as? CloudClassificationError { return [.signInRequired, .usageLimit].contains(cloud) }
-        if let plan = error as? ChatGPTPlanError { return [.invalidAuthorization, .accountUnavailable, .usageUnavailable].contains(plan) }
-        return false
+    private func resetRecovery() {
+        heldFailure = nil; cooldownUntil = nil; cooldownFailure = nil
+        recoveryAttempt = 0; recoveryConcurrency = nil; recoverySuccesses = 0; recoveryEpoch = UUID()
+    }
+    private func checkRecovery() throws {
+        if let heldFailure { throw heldFailure }
+        if let until = cooldownUntil, until > now(), let reason = cooldownFailure {
+            throw ChatGPTRecoveryPending(underlying: reason, retryAt: until)
+        }
+    }
+    private func recordFailure(_ error: any Error, beforeDispatch: Bool) {
+        guard !(error is CancellationError) else { return }
+        issue = error.localizedDescription
+        if let provider = error as? ChatGPTProviderFailure {
+            lastProviderFailure = provider
+            lastProviderFailureAt = now()
+            // Only sanitized metadata is retained; never an error body or request content.
+            if let data = try? JSONEncoder().encode(ChatGPTFailureDiagnostic(at: lastProviderFailureAt!, failure: provider)) {
+                try? store.write(data, name: "last-request-failure.json")
+            }
+        }
+        let provider = error as? ChatGPTProviderFailure
+        let plan = error as? ChatGPTPlanError
+        if provider?.kind == .signInRequired || provider?.kind == .accessDenied
+            || (error as? CloudClassificationError) == .signInRequired
+            || plan == .invalidAuthorization || plan == .accountUnavailable {
+            heldFailure = error
+        } else if provider?.kind == .rateLimited || provider?.kind == .usageLimit || plan == .usageUnavailable
+                    || (beforeDispatch && (TaggingRetry.isTransient(error) || provider?.kind == .serviceUnavailable || plan == .invalidResponse)) {
+            recoveryAttempt = min(recoveryAttempt + 1, 5)
+            let delay = beforeDispatch ? ChatGPTRecoveryPending.delay(attempt: recoveryAttempt) : 60
+            let until = max(now().addingTimeInterval(delay), provider?.retryAfter ?? .distantPast)
+            cooldownUntil = max(cooldownUntil ?? .distantPast, until)
+            cooldownFailure = error
+            recoveryConcurrency = 1; recoverySuccesses = 0; recoveryEpoch = UUID()
+        }
+        onChange()
     }
     public func setDailyRequestLimit(_ value: Int?) { dailyRequestLimit = value }
-    public func setTaggingRetryPolicy(_ value: TaggingRetryPolicy) { if value.isValid { taggingRetryPolicy = value } }
     public func setMaximumConcurrentClassifications(_ value: Int) { maximumConcurrentClassifications = max(1, value) }
     func classificationConcurrencyLimit() -> Int { maximumConcurrentClassifications }
 
-    private func accessToken() async throws -> String {
+    private func accessToken(checkClassificationRecovery: Bool = false) async throws -> String {
         while credentialBusy { try await Task.sleep(nanoseconds: 25_000_000) }
         try Task.checkCancellation()
         guard !isShuttingDown else { throw CancellationError() }
+        if checkClassificationRecovery { try checkRecovery() }
         credentialBusy = true
         defer { credentialBusy = false }
         return try await refreshedAccessToken()
@@ -280,9 +341,9 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         guard var current = credential, current.scopes.contains(ChatGPTPlanProtocol.requiredPlanScope), !isShuttingDown else {
             throw CloudClassificationError.signInRequired
         }
-        if current.expiresAt.timeIntervalSinceNow > 60 { return current.accessToken }
-        if let earliest = current.earliestRefreshAt, earliest > Date() {
-            guard current.expiresAt > Date() else { throw CloudClassificationError.signInRequired }
+        if current.expiresAt.timeIntervalSince(now()) > 60 { return current.accessToken }
+        if let earliest = current.earliestRefreshAt, earliest > now() {
+            guard current.expiresAt > now() else { throw CloudClassificationError.signInRequired }
             return current.accessToken
         }
         let pending = generation
@@ -295,7 +356,7 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         guard pending == generation, !isShuttingDown else { throw CancellationError() }
         if revision != credentialRevision { return try await refreshedAccessToken() }
         current.accessToken = reply.access_token; current.refreshToken = reply.refresh_token
-        current.expiresAt = Date().addingTimeInterval(reply.expires_in)
+        current.expiresAt = now().addingTimeInterval(reply.expires_in)
         current.earliestRefreshAt = reply.earliest_refresh_at.map(Date.init(timeIntervalSince1970:))
         if let scope = reply.scope { current.scopes = scope.split(separator: " ").map(String.init) }
         try store.write(JSONEncoder().encode(current), name: "account.json"); credential = current; credentialRevision = UUID()
@@ -303,12 +364,14 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         return current.accessToken
     }
 
-    private func acquireClassification() async throws {
-        while classificationsInFlight >= maximumConcurrentClassifications {
+    private func acquireClassification(checkClassificationRecovery: Bool) async throws {
+        while classificationsInFlight >= min(maximumConcurrentClassifications, recoveryConcurrency ?? maximumConcurrentClassifications) {
+            if checkClassificationRecovery { try checkRecovery() }
             try await Task.sleep(nanoseconds: 25_000_000)
         }
         try Task.checkCancellation()
         guard !isShuttingDown else { throw CancellationError() }
+        if checkClassificationRecovery { try checkRecovery() }
         classificationsInFlight += 1
     }
 
@@ -323,7 +386,7 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
             let token = try await accessToken()
             let data = try await fetch(ChatGPTPlanProtocol.modelRequest(), token: token, limit: 2_097_152)
             guard pending == generation else { throw CancellationError() }
-            models = try ChatGPTPlanProtocol.parseModels(data); issue = nil; onChange()
+            models = try ChatGPTPlanProtocol.parseModels(data); if heldFailure == nil && cooldownUntil == nil { issue = nil }; onChange()
         } catch { issue = error.localizedDescription; onChange(); throw error }
     }
 
@@ -347,74 +410,65 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
             return try await infer(configuration: configuration, request: request,
                 onDispatch: { dispatched = true }).0
         } catch {
-            if error is CancellationError || dispatched { throw error }
-            throw ChatGPTClassificationFailure(underlying: error, dispatched: false)
+            if error is CancellationError && dispatched { throw error }
+            throw ChatGPTClassificationFailure(underlying: error, dispatched: dispatched)
         }
     }
     private func infer(configuration: ChatGPTClassificationSettings, request: ChatGPTPlanProtocol.Request, maximumTextBytes: Int = 262144, holdFailures: Bool = true, onDispatch: (() -> Void)? = nil) async throws -> (String, [RuleAICitation]) {
-        try await acquireClassification(); defer { classificationsInFlight -= 1; onChange() }
+        try Task.checkCancellation()
         guard credential?.accountID == configuration.accountID else { throw CloudClassificationError.signInRequired }
-        guard !holdFailures || !failureHold else { throw ChatGPTPlanError.failedResponse }
         let pending = generation
-        let policy = taggingRetryPolicy
-        var attempt = 1
-        while true {
-            try Task.checkCancellation()
+        try await acquireClassification(checkClassificationRecovery: holdFailures)
+        defer { classificationsInFlight -= 1; onChange() }
+        let token: String
+        do { token = try await accessToken(checkClassificationRecovery: holdFailures) }
+        catch {
+            if pending != generation || isShuttingDown { throw CancellationError() }
+            if holdFailures && !(error is ChatGPTRecoveryPending) { recordFailure(error, beforeDispatch: true) }
+            if holdFailures, let until = cooldownUntil, until > now() {
+                throw ChatGPTRecoveryPending(underlying: cooldownFailure ?? error, retryAt: until)
+            }
+            throw error
+        }
+        try Task.checkCancellation()
+        guard pending == generation, credential?.accountID == configuration.accountID, !isShuttingDown else { throw CancellationError() }
+        if holdFailures { try checkRecovery() }
+        if usage.day != Self.day(now()) { usage = Usage(schemaVersion: 1, day: Self.day(now()), requests: 0) }
+        if let limit = dailyRequestLimit, usage.requests >= limit {
+            guard holdFailures else { throw CloudClassificationError.usageLimit }
+            var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+            let reset = calendar.startOfDay(for: now()).addingTimeInterval(86400)
+            throw ChatGPTRecoveryPending(underlying: CloudClassificationError.usageLimit, retryAt: reset)
+        }
+        usage.requests += 1
+        try store.write(JSONEncoder().encode(usage), name: "usage.json")
+        let id = UUID(), dispatchEpoch = recoveryEpoch
+        onDispatch?()
+        let work = Task { try await http.inference(request, token: token, maximumTextBytes: maximumTextBytes, withoutDeadline: true) }
+        activeRequests[id] = work
+        do {
+            let output = try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
+            activeRequests[id] = nil
             guard pending == generation, !isShuttingDown else { throw CancellationError() }
-            guard !holdFailures || !failureHold else { throw ChatGPTPlanError.failedResponse }
-            let token: String
-            do { token = try await accessToken() }
-            catch {
-                if pending != generation, !isShuttingDown { throw CloudClassificationError.signInRequired }
-                if !(error is CancellationError) {
-                    issue = error.localizedDescription
-                    failureHold = failureHold || (holdFailures && Self.holdsConnection(error))
-                }
-                throw error
-            }
-            // A renewal can suspend this actor; recheck connection, hold and
-            // allowance before reserving this attempt.
-            guard pending == generation, credential?.accountID == configuration.accountID else { throw CancellationError() }
-            guard !holdFailures || !failureHold else { throw ChatGPTPlanError.failedResponse }
-            if usage.day != Self.day() { usage = Usage(schemaVersion: 1, day: Self.day(), requests: 0) }
-            if let limit = dailyRequestLimit, usage.requests >= limit { throw CloudClassificationError.usageLimit }
-            usage.requests += 1
-            try store.write(JSONEncoder().encode(usage), name: "usage.json") // Every dispatched attempt counts.
-            let id = UUID()
-            onDispatch?()
-            let work = Task { try await http.inference(request, token: token, maximumTextBytes: maximumTextBytes, withoutDeadline: true) }
-            activeRequests[id] = work
-            do {
-                let output = try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
-                activeRequests[id] = nil
-                guard pending == generation, !isShuttingDown else { throw CancellationError() }
-                if !failureHold { issue = nil }
-                return (output.0, output.2)
-            } catch {
-                activeRequests[id] = nil
-                if pending != generation, !isShuttingDown { throw CloudClassificationError.signInRequired }
-                if holdFailures && attempt < policy.maximumAttempts && TaggingRetry.isTransient(error) && !Task.isCancelled && !isShuttingDown {
-                    let waitID = UUID()
-                    let wait = Task { try await TaggingRetry.wait(policy) }
-                    retryWaits[waitID] = wait
-                    do {
-                        try await withTaskCancellationHandler(operation: { try await wait.value }, onCancel: { wait.cancel() })
-                    } catch {
-                        retryWaits[waitID] = nil
-                        throw error
+            if holdFailures && dispatchEpoch == recoveryEpoch {
+                cooldownUntil = nil; cooldownFailure = nil; recoveryAttempt = 0
+                if let limit = recoveryConcurrency {
+                    recoverySuccesses += 1
+                    if recoverySuccesses >= 4 {
+                        recoveryConcurrency = limit + 1 >= maximumConcurrentClassifications ? nil : limit + 1
+                        recoverySuccesses = 0
                     }
-                    retryWaits[waitID] = nil
-                    attempt += 1
-                    continue
                 }
-                // A sibling may have failed before this request was cancelled.
-                // Only explicit Retry/disconnect may clear that failure hold.
-                if !(error is CancellationError) {
-                    issue = error.localizedDescription
-                    failureHold = failureHold || (holdFailures && Self.holdsConnection(error))
-                }
-                throw error
+                if heldFailure == nil { issue = nil }
             }
+            return (output.0, output.2)
+        } catch {
+            activeRequests[id] = nil
+            if pending != generation || isShuttingDown { throw CancellationError() }
+            // A dispatched failure has unknown token use. Never replay it here.
+            // An account cooldown applies only to later, undispatched work.
+            if holdFailures { recordFailure(error, beforeDispatch: false) }
+            throw error
         }
     }
 
@@ -423,10 +477,8 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         let signIn = signInTask; signIn?.cancel(); signInTask = nil
         let data = Array(dataRequests.values); data.forEach { $0.cancel() }
         let requests = Array(activeRequests.values); requests.forEach { $0.cancel() }
-        let waits = Array(retryWaits.values); waits.forEach { $0.cancel() }
         await signIn?.value
         for request in requests { _ = try? await request.value }
-        for wait in waits { _ = try? await wait.value }
         for request in data { _ = try? await request.value }
     }
 }

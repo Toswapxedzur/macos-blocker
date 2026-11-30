@@ -20,7 +20,6 @@ extension VaultClassifierViewModel {
         do {
             let client = try ChatGPTAccountClient(directory: directory.appendingPathComponent("ChatGPT", isDirectory: true),
                 dailyRequestLimit: coordinator.snapshot().settings.chatGPTDailyRequestLimit,
-                taggingRetryPolicy: coordinator.snapshot().settings.chatGPTRetryPolicy,
                 maximumConcurrentClassifications: limit) { [weak self] in
                 Task { @MainActor [weak self] in await self?.refreshChatGPTStatus() }
             }
@@ -35,8 +34,15 @@ extension VaultClassifierViewModel {
 
     func refreshChatGPTStatus() async {
         guard !isShuttingDown else { return }
+        let previous = chatGPTStatus
         if let client = chatGPTClient { chatGPTStatus = await client.status() }
         apiKeyClassificationStatus = await apiKeyClassificationClient?.status()
+        reconcilePendingClassifications()
+        if (!previous.connected && chatGPTStatus.connected)
+            || (previous.needsRetry && !chatGPTStatus.needsRetry)
+            || (previous.issue != nil && chatGPTStatus.issue == nil) {
+            wakePendingClassificationRecovery()
+        }
         onWebStateChange?()
     }
 
@@ -115,16 +121,11 @@ extension VaultClassifierViewModel {
         settings.chatGPTDailyRequestLimit = value
         try coordinator.updateSettings(settings)
         refreshLocalState(); issue = nil
-        Task { await chatGPTClient?.setDailyRequestLimit(value) }
-    }
-
-    func saveChatGPTRetryPolicy(_ policy: TaggingRetryPolicy) throws {
-        guard policy.isValid, let coordinator else { throw WebBridgeInputError.invalidChoice("tagging retry policy") }
-        var settings = coordinator.snapshot().settings
-        settings.chatGPTRetryPolicy = policy
-        try coordinator.updateSettings(settings)
-        refreshLocalState(); issue = nil
-        Task { await chatGPTClient?.setTaggingRetryPolicy(policy) }
+        Task { [weak self] in
+            await self?.chatGPTClient?.setDailyRequestLimit(value)
+            await self?.refreshChatGPTStatus()
+            self?.wakePendingClassificationRecovery()
+        }
     }
 
     func retryChatGPTClassifications() {

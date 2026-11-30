@@ -157,7 +157,7 @@ final class ClassificationFailureSettlementTests: XCTestCase {
             "The other old failure remains stored and was not classified.")
     }
 
-    func testUndispatchedFailureRetriesOnNewAppearanceWithoutRetryClick() async throws {
+    func testUndispatchedFailureRecoversWhenEncounteredWithoutNewAppearanceOrRetryClick() async throws {
         let model = try makeModel(), engine = SettlementLLM(.succeed)
         model.coordinator?.setFixtureEngine(engine)
         let key = VaultClassifierViewModel.inFlightKey("youtube", failed.entryID)
@@ -175,9 +175,9 @@ final class ClassificationFailureSettlementTests: XCTestCase {
                 from: JSONSerialization.data(withJSONObject: XCTUnwrap(reply.body)))
         }
 
-        XCTAssertNotNil(try pull(false).failureCode)
         let idle = expectation(description: "Undispatched failure retried")
         model.classificationCoalescer.onIdle = { idle.fulfill() }
+        XCTAssertTrue(try pull(false).pending)
         XCTAssertTrue(try pull(true).pending)
         await fulfillment(of: [idle], timeout: 3)
         XCTAssertNil(model.failedCloudClassifications[key])

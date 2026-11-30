@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "Di chuyển xuống",
   "classifier.navigation.dragReorder": "Kéo để sắp xếp lại",
   "classifier.createType.title": "Nhóm Bộ phân loại mới",
-  "classifier.createType.copy": "Nhóm gắn thẻ nền tảng bằng cây thẻ riêng; mỗi nền tảng chỉ thuộc một nhóm. Hãy chọn nền tảng ngay vì không thể đổi sau khi tạo. Nhóm bắt đầu với cài đặt mô hình Cân bằng và không có hướng dẫn gắn thẻ.",
+  "classifier.createType.copy": "Mỗi nhóm có cây thẻ riêng. Chọn các nền tảng và loại nội dung bạn muốn ngay bây giờ, hoặc để chúng chưa được chọn và thêm sau. Mỗi nền tảng chỉ có thể thuộc một nhóm tại một thời điểm.",
   "classifier.createType.platformLabel": "Nền tảng",
   "classifier.createType.platformRequired": "Chọn ít nhất một nền tảng.",
   "classifier.createType.nameLabel": "Tên nhóm",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "thuộc {name}",
   "classifier.bridge.platformsFixed": "Nền tảng được cố định khi tạo nhóm.",
   "classifier.common.cancel": "Hủy",
-  "classifier.bridge.noApplicablePlatform": "Chọn nền tảng",
+  "classifier.bridge.noApplicablePlatform": "Không có nền tảng",
   "classifier.bridge.platformDataBound": "Nhà cung cấp dữ liệu nền tảng: {profile}",
   "classifier.bridge.platformDataMissingKey": "Chưa cấu hình khóa API {platform} trên thiết bị này.",
   "classifier.bridge.recordingOff": "Đã tắt ghi dữ liệu cho nền tảng này (Hoạt động → Ghi dữ liệu), nên nội dung không được gắn thẻ.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · Manh mối yếu",
   "classifier.tagging.confidence.3": "3 · Suy luận hợp lý",
   "classifier.tagging.confidence.4": "4 · Có căn cứ mạnh",
-  "classifier.tagging.confidence.5": "5 · Có căn cứ rõ ràng hoặc mang tính quyết định"
+  "classifier.tagging.confidence.5": "5 · Có căn cứ rõ ràng hoặc mang tính quyết định",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT đang tạm thời giới hạn tần suất yêu cầu. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "Việc sử dụng gói ChatGPT không khả dụng hoặc đã đạt giới hạn. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "Đăng nhập lại vào ChatGPT. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT đã từ chối quyền truy cập của tài khoản cho yêu cầu này. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT đã từ chối yêu cầu này. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT tạm thời không khả dụng. ({details})",
+  "classifier.cloud.recoveryHint": "Các yêu cầu chưa được gửi sẽ tự động tiếp tục. Câu trả lời có định dạng không hợp lệ được thử lại khi video xuất hiện lại. Thử lại cho phép thử lại các yêu cầu lỗi khác khi video xuất hiện lại, không xử lý lại toàn bộ video đã lưu."
 }

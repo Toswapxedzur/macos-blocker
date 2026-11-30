@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "Przenieś w dół",
   "classifier.navigation.dragReorder": "Przeciągnij, aby zmienić kolejność",
   "classifier.createType.title": "Nowa grupa Klasyfikator",
-  "classifier.createType.copy": "Grupa taguje platformy własnym drzewem; platforma należy do jednej grupy. Wybierz je teraz — później nie można ich zmienić. Grupa zaczyna z ustawieniem Zrównoważony i bez instrukcji tagowania.",
+  "classifier.createType.copy": "Każda grupa ma własne drzewo tagów. Wybierz teraz dowolne platformy i rodzaje treści albo pozostaw je niezaznaczone i dodaj później. Platforma może należeć tylko do jednej grupy naraz.",
   "classifier.createType.platformLabel": "Platformy",
   "classifier.createType.platformRequired": "Wybierz co najmniej jedną platformę.",
   "classifier.createType.nameLabel": "Nazwa grupy",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "w {name}",
   "classifier.bridge.platformsFixed": "Platformy są ustalone po utworzeniu grupy.",
   "classifier.common.cancel": "Anuluj",
-  "classifier.bridge.noApplicablePlatform": "Wybierz platformę",
+  "classifier.bridge.noApplicablePlatform": "Brak platform",
   "classifier.bridge.platformDataBound": "Dostawca danych platformy: {profile}",
   "classifier.bridge.platformDataMissingKey": "Na urządzeniu nie skonfigurowano klucza API {platform}.",
   "classifier.bridge.recordingOff": "Nagrywanie jest wyłączone dla platformy (Aktywność → Recording), więc treść nie jest tagowana.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · Słaba wskazówka",
   "classifier.tagging.confidence.3": "3 · Wiarygodny wniosek",
   "classifier.tagging.confidence.4": "4 · Mocne uzasadnienie",
-  "classifier.tagging.confidence.5": "5 · Jawne lub rozstrzygające uzasadnienie"
+  "classifier.tagging.confidence.5": "5 · Jawne lub rozstrzygające uzasadnienie",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT tymczasowo ogranicza częstotliwość żądań. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "Korzystanie z planu ChatGPT jest niedostępne lub osiągnięto jego limit. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "Zaloguj się ponownie do ChatGPT. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT odmówił dostępu konta dla tego żądania. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT odrzucił to żądanie. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT jest tymczasowo niedostępny. ({details})",
+  "classifier.cloud.recoveryHint": "Żądania, które nie zostały wysłane, są wznawiane automatycznie. Po odpowiedzi w nieprawidłowym formacie ponowienie następuje, gdy film pojawi się ponownie. Ponów umożliwia ponawianie pozostałych nieudanych żądań po ponownym pojawieniu się filmu, bez przetwarzania zapisanych filmów od nowa."
 }

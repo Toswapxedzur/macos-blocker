@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "ਹੇਠਾਂ ਲਿਜਾਓ",
   "classifier.navigation.dragReorder": "ਕ੍ਰਮ ਬਦਲਣ ਲਈ ਖਿੱਚੋ",
   "classifier.createType.title": "ਨਵਾਂ ਵਰਗੀਕਰਤਾ ਗਰੁੱਪ",
-  "classifier.createType.copy": "ਗਰੁੱਪ ਆਪਣੇ ਟੈਗ ਟ੍ਰੀ ਨਾਲ ਪਲੇਟਫਾਰਮਾਂ ਨੂੰ ਟੈਗ ਕਰਦਾ ਹੈ; ਇੱਕ ਪਲੇਟਫਾਰਮ ਇੱਕ ਗਰੁੱਪ ਵਿੱਚ ਹੁੰਦਾ ਹੈ। ਪਲੇਟਫਾਰਮ ਹੁਣ ਚੁਣੋ—ਬਣਨ ਮਗਰੋਂ ਬਦਲੇ ਨਹੀਂ ਜਾ ਸਕਦੇ। ਇਹ ਸੰਤੁਲਿਤ ਮਾਡਲ ਸੈਟਿੰਗਾਂ ਅਤੇ ਬਿਨਾਂ ਟੈਗ ਹਦਾਇਤਾਂ ਨਾਲ ਸ਼ੁਰੂ ਹੁੰਦਾ ਹੈ।",
+  "classifier.createType.copy": "ਹਰ ਗਰੁੱਪ ਦਾ ਆਪਣਾ ਟੈਗ ਟ੍ਰੀ ਹੁੰਦਾ ਹੈ। ਆਪਣੀ ਪਸੰਦ ਦੇ ਪਲੇਟਫਾਰਮ ਅਤੇ ਸਮੱਗਰੀ ਦੀਆਂ ਕਿਸਮਾਂ ਹੁਣ ਚੁਣੋ, ਜਾਂ ਉਨ੍ਹਾਂ ਨੂੰ ਬਿਨਾਂ ਚੁਣੇ ਛੱਡ ਦਿਓ ਅਤੇ ਬਾਅਦ ਵਿੱਚ ਸ਼ਾਮਲ ਕਰੋ। ਇੱਕ ਪਲੇਟਫਾਰਮ ਇੱਕ ਸਮੇਂ ਵਿੱਚ ਸਿਰਫ਼ ਇੱਕ ਗਰੁੱਪ ਵਿੱਚ ਹੋ ਸਕਦਾ ਹੈ।",
   "classifier.createType.platformLabel": "ਪਲੇਟਫਾਰਮ",
   "classifier.createType.platformRequired": "ਘੱਟੋ-ਘੱਟ ਇੱਕ ਪਲੇਟਫਾਰਮ ਚੁਣੋ।",
   "classifier.createType.nameLabel": "ਗਰੁੱਪ ਦਾ ਨਾਮ",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "{name} ਵਿੱਚ",
   "classifier.bridge.platformsFixed": "ਗਰੁੱਪ ਬਣਨ ਮਗਰੋਂ ਪਲੇਟਫਾਰਮ ਨਿਸ਼ਚਿਤ ਰਹਿੰਦੇ ਹਨ।",
   "classifier.common.cancel": "ਰੱਦ ਕਰੋ",
-  "classifier.bridge.noApplicablePlatform": "ਪਲੇਟਫਾਰਮ ਚੁਣੋ",
+  "classifier.bridge.noApplicablePlatform": "ਕੋਈ ਪਲੇਟਫਾਰਮ ਨਹੀਂ",
   "classifier.bridge.platformDataBound": "ਪਲੇਟਫਾਰਮ ਡਾਟਾ ਪ੍ਰਦਾਤਾ: {profile}",
   "classifier.bridge.platformDataMissingKey": "ਇਸ ਡਿਵਾਈਸ ਉੱਤੇ {platform} API ਕੁੰਜੀ ਸੰਰਚਿਤ ਨਹੀਂ।",
   "classifier.bridge.recordingOff": "ਇਸ ਪਲੇਟਫਾਰਮ ਲਈ ਰਿਕਾਰਡਿੰਗ ਬੰਦ ਹੈ (ਸਰਗਰਮੀ → Recording), ਇਸ ਲਈ ਟੈਗ ਨਹੀਂ ਲੱਗਦਾ।",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · ਕਮਜ਼ੋਰ ਸੁਰਾਗ",
   "classifier.tagging.confidence.3": "3 · ਸੰਭਾਵੀ ਅਨੁਮਾਨ",
   "classifier.tagging.confidence.4": "4 · ਮਜ਼ਬੂਤ ਸਹਾਰਾ",
-  "classifier.tagging.confidence.5": "5 · ਸਪਸ਼ਟ ਜਾਂ ਨਿਰਣਾਇਕ ਸਹਾਰਾ"
+  "classifier.tagging.confidence.5": "5 · ਸਪਸ਼ਟ ਜਾਂ ਨਿਰਣਾਇਕ ਸਹਾਰਾ",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT ਨੇ ਬੇਨਤੀਆਂ ਦੀ ਦਰ ਅਸਥਾਈ ਤੌਰ ’ਤੇ ਸੀਮਤ ਕੀਤੀ ਹੈ। ({details})",
+  "classifier.notice.chatGPTUsageLimit": "ChatGPT ਪਲਾਨ ਦੀ ਵਰਤੋਂ ਉਪਲਬਧ ਨਹੀਂ ਹੈ ਜਾਂ ਇਸ ਦੀ ਹੱਦ ਪੂਰੀ ਹੋ ਗਈ ਹੈ। ({details})",
+  "classifier.notice.chatGPTSignInRequired": "ChatGPT ਵਿੱਚ ਮੁੜ ਸਾਈਨ ਇਨ ਕਰੋ। ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT ਨੇ ਇਸ ਬੇਨਤੀ ਲਈ ਖਾਤੇ ਦੀ ਪਹੁੰਚ ਰੱਦ ਕਰ ਦਿੱਤੀ ਹੈ। ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT ਨੇ ਇਹ ਬੇਨਤੀ ਰੱਦ ਕਰ ਦਿੱਤੀ ਹੈ। ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT ਅਸਥਾਈ ਤੌਰ ’ਤੇ ਉਪਲਬਧ ਨਹੀਂ ਹੈ। ({details})",
+  "classifier.cloud.recoveryHint": "ਜਿਹੜੀਆਂ ਬੇਨਤੀਆਂ ਹਾਲੇ ਭੇਜੀਆਂ ਨਹੀਂ ਗਈਆਂ, ਉਹ ਆਪਣੇ ਆਪ ਮੁੜ ਸ਼ੁਰੂ ਹੁੰਦੀਆਂ ਹਨ। ਗਲਤ ਬਣਤਰ ਵਾਲਾ ਜਵਾਬ ਆਉਣ ’ਤੇ ਵੀਡੀਓ ਮੁੜ ਦਿਖਣ ਸਮੇਂ ਹੀ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਹੁੰਦੀ ਹੈ। ਮੁੜ ਅਜ਼ਮਾਓ ਚੁਣਨ ਨਾਲ ਹੋਰ ਅਸਫਲ ਬੇਨਤੀਆਂ ਵੀ ਵੀਡੀਓ ਮੁੜ ਦਿਖਣ ’ਤੇ ਕੋਸ਼ਿਸ਼ ਕਰ ਸਕਦੀਆਂ ਹਨ; ਸੰਭਾਲੀਆਂ ਸਾਰੀਆਂ ਵੀਡੀਓਆਂ ਨੂੰ ਮੁੜ ਪ੍ਰਕਿਰਿਆ ਨਹੀਂ ਕੀਤਾ ਜਾਂਦਾ।"
 }

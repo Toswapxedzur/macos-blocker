@@ -639,7 +639,7 @@
   "classifier.navigation.moveDown": "아래로 이동",
   "classifier.navigation.dragReorder": "드래그하여 순서 변경",
   "classifier.createType.title": "새 분류기 그룹",
-  "classifier.createType.copy": "그룹은 자체 태그 트리로 플랫폼에 태그를 지정하며 플랫폼 하나는 한 그룹에 속합니다. 플랫폼은 생성 후 변경할 수 없으므로 지금 선택하세요. 균형 모델 설정과 태그 지정 지시 없이 시작합니다.",
+  "classifier.createType.copy": "각 그룹에는 자체 태그 트리가 있습니다. 원하는 플랫폼과 콘텐츠 유형을 지금 선택하거나, 선택하지 않은 채로 두고 나중에 추가할 수 있습니다. 플랫폼은 한 번에 하나의 그룹에만 속할 수 있습니다.",
   "classifier.createType.platformLabel": "플랫폼",
   "classifier.createType.platformRequired": "플랫폼을 하나 이상 선택하세요.",
   "classifier.createType.nameLabel": "그룹 이름",
@@ -807,7 +807,7 @@
   "classifier.bridge.platformTakenBy": "{name}에서",
   "classifier.bridge.platformsFixed": "그룹을 만들 때 플랫폼이 고정됩니다.",
   "classifier.common.cancel": "취소",
-  "classifier.bridge.noApplicablePlatform": "플랫폼 선택",
+  "classifier.bridge.noApplicablePlatform": "플랫폼 없음",
   "classifier.bridge.platformDataBound": "플랫폼 데이터 제공자: {profile}",
   "classifier.bridge.platformDataMissingKey": "이 기기에 {platform} API 키가 구성되지 않았습니다.",
   "classifier.bridge.recordingOff": "이 플랫폼의 기록이 꺼져 있어(활동 → Recording) 태그가 지정되지 않습니다.",
@@ -1372,5 +1372,12 @@
   "classifier.tagging.confidence.2": "2 · 약한 단서",
   "classifier.tagging.confidence.3": "3 · 그럴듯한 추론",
   "classifier.tagging.confidence.4": "4 · 강한 근거",
-  "classifier.tagging.confidence.5": "5 · 명시적이거나 결정적인 근거"
+  "classifier.tagging.confidence.5": "5 · 명시적이거나 결정적인 근거",
+  "classifier.notice.chatGPTRateLimited": "ChatGPT가 요청 빈도를 일시적으로 제한하고 있습니다. ({details})",
+  "classifier.notice.chatGPTUsageLimit": "ChatGPT 요금제 사용이 불가능하거나 사용 한도에 도달했습니다. ({details})",
+  "classifier.notice.chatGPTSignInRequired": "ChatGPT에 다시 로그인하세요. ({details})",
+  "classifier.notice.chatGPTAccessDenied": "ChatGPT가 이 요청에 대한 계정 접근을 거부했습니다. ({details})",
+  "classifier.notice.chatGPTRequestRejected": "ChatGPT가 이 요청을 거부했습니다. ({details})",
+  "classifier.notice.chatGPTServiceUnavailable": "ChatGPT를 일시적으로 사용할 수 없습니다. ({details})",
+  "classifier.cloud.recoveryHint": "아직 전송하지 않은 요청은 자동으로 재개됩니다. 형식이 잘못된 응답은 해당 동영상이 다시 나타날 때 재시도합니다. 다시 시도를 누르면 다른 실패한 요청도 동영상이 다시 나타날 때 재시도할 수 있으며, 저장된 동영상을 한꺼번에 다시 처리하지 않습니다."
 }

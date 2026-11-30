@@ -1,4 +1,11 @@
 window.VaultClassifierStrings = Object.freeze({
+  "notice.chatGPTRateLimited": "ChatGPT is temporarily rate limited. ({details})",
+  "notice.chatGPTUsageLimit": "ChatGPT plan usage is unavailable or has reached its limit. ({details})",
+  "notice.chatGPTSignInRequired": "Sign in to ChatGPT again. ({details})",
+  "notice.chatGPTAccessDenied": "ChatGPT denied account access for this request. ({details})",
+  "notice.chatGPTRequestRejected": "ChatGPT rejected this request. ({details})",
+  "notice.chatGPTServiceUnavailable": "ChatGPT is temporarily unavailable. ({details})",
+
   "connections.title": "AI connections",
   "connections.subscription": "ChatGPT subscription",
   "connections.openAI": "OpenAI API",
@@ -34,6 +41,7 @@ window.VaultClassifierStrings = Object.freeze({
   "cloud.dailyLimit": "Daily request limit",
   "cloud.dailyLimitHint": "Optional device limit, reset at midnight UTC. Blank uses provider limits. Each batch is one request; failed dispatched requests count.",
   "cloud.requestsToday": "{count} requests today",
+  "cloud.recoveryHint": "Requests that have not been sent recover automatically. Malformed answers retry when the video appears again. Retry enables other failures on reappearance without replaying saved videos.",
   "cloud.retry": "Retry cloud classification",
   "cloud.searchAlways": "Web search is enabled. The model decides when to use it; searches can add cost and time.",
   "cloud.reasoning": "Reasoning effort",

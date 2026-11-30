@@ -68,6 +68,7 @@ for folder, other in (("manual", "code-manual"), ("code-manual", "manual")):
             sections = re.split(r"(?m)^## ", text)[1:]
             check("`v.store(request)`" in sections[6], f"{path}: Group records is out of order")
             check("store-conflict" in sections[6], f"{path}: Group records is incomplete")
-            check("`v.ai({ prompt, input? })`" in sections[-1], f"{path}: AI calls is out of order")
+            check("`v.ai({ model, reasoningEffort?, conversation?, prompt, input? })`" in sections[-1],
+                  f"{path}: current AI call signature is missing or out of order")
 
 print(f"Mac Vault localization structure verified: English + {len(LOCALES)} locales")
