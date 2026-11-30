@@ -1,5 +1,8 @@
 import Foundation
 import VaultClassifierCore
+#if canImport(Darwin)
+import Darwin
+#endif
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -52,37 +55,146 @@ private struct ChatGPTCredential: Codable, Sendable, CustomStringConvertible {
     var description: String { "ChatGPT credentials (redacted)" }
 }
 
+private struct ChatGPTAccountUsage: Codable { var schemaVersion: Int; var day: String; var requests: Int }
+private struct ChatGPTAccountWelcome: Codable { let schemaVersion: Int; let accounts: Set<String> }
+
 /// A separate private store; no credential is part of LocalClassifierState.
 /// macOS uses 0700/0600, Windows additionally encrypts with current-user DPAPI.
-private struct ChatGPTAccountStore: Sendable {
+private final class ChatGPTAccountStore: @unchecked Sendable {
+    private enum Snapshot: Equatable { case missing, bytes(Data) }
+    private static let lock = NSLock()
+    private static let maximumBytes = 262144
+    private var snapshots: [String: Snapshot] = [:]
     let directory: URL
+    init(directory: URL) { self.directory = directory }
+
     func read(_ name: String) throws -> Data? {
-        let url = directory.appendingPathComponent(name)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        guard try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw ChatGPTPlanError.invalidAuthorization }
-        let data = try Data(contentsOf: url)
-        guard data.count <= 262144 else { throw ChatGPTPlanError.invalidAuthorization }
-        #if os(Windows)
-        return try VaultPrivateFile.protectedData(data, decrypt: true)
-        #else
-        return data
-        #endif
+        try coordinated {
+            let data = try readCurrent(name)
+            snapshots[name] = data.map(Snapshot.bytes) ?? .missing
+            return data
+        }
     }
+
     func write(_ data: Data, name: String) throws {
-        try VaultPrivateFile.createDirectory(at: directory)
-        guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw ChatGPTPlanError.invalidAuthorization }
-        try VaultPrivateFile.restrict(directory, directory: true)
-        let target = directory.appendingPathComponent(name)
-        #if os(Windows)
-        try VaultPrivateFile.protectedData(data).write(to: target, options: .atomic)
-        #else
-        try data.write(to: target, options: .atomic)
-        #endif
-        try VaultPrivateFile.restrict(target)
+        try coordinated {
+            try Self.validate(data, name: name)
+            let current = try readCurrent(name)
+            let actual = current.map(Snapshot.bytes) ?? .missing
+            if let expected = snapshots[name], expected != actual {
+                throw StorageSchemaError.unsupported("ChatGPT \(name) changed since loading")
+            }
+            let target = directory.appendingPathComponent(name)
+            #if os(Windows)
+            try VaultPrivateFile.protectedData(data).write(to: target, options: .atomic)
+            #else
+            try data.write(to: target, options: .atomic)
+            #endif
+            try VaultPrivateFile.restrict(target)
+            snapshots[name] = .bytes(data)
+        }
     }
+
     func delete(_ name: String) throws {
-        let target = directory.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+        // Disconnect is explicit user-chosen deletion, including an unsupported
+        // credential document. It must not become an implicit migration/reset.
+        try coordinated {
+            let target = directory.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+            snapshots[name] = .missing
+        }
+    }
+
+    private func coordinated<T>(_ operation: () throws -> T) throws -> T {
+        Self.lock.lock(); defer { Self.lock.unlock() }
+        if let attributes = try attributes(at: directory) {
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+                throw StorageSchemaError.unsupported("ChatGPT account directory")
+            }
+        } else { try VaultPrivateFile.createDirectory(at: directory) }
+        try VaultPrivateFile.restrict(directory, directory: true)
+        #if canImport(Darwin)
+        let descriptor = open(directory.appendingPathComponent(".account-store.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else { throw StorageSchemaError.unsupported("ChatGPT account lock unavailable") }
+        defer { close(descriptor) }
+        guard flock(descriptor, LOCK_EX) == 0 else { throw StorageSchemaError.unsupported("ChatGPT account lock unavailable") }
+        defer { flock(descriptor, LOCK_UN) }
+        #endif
+        // The lock coordinates this store's writers; it cannot prevent an
+        // arbitrary process from mutating files without honoring the lock.
+        return try operation()
+    }
+
+    private func attributes(at url: URL) throws -> [FileAttributeKey: Any]? {
+        do { return try FileManager.default.attributesOfItem(atPath: url.path) }
+        catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) { return nil }
+    }
+
+    private func readCurrent(_ name: String) throws -> Data? {
+        do {
+            let target = directory.appendingPathComponent(name)
+            guard let attributes = try attributes(at: target) else { return nil }
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  let size = attributes[.size] as? NSNumber, size.intValue <= Self.maximumBytes else {
+                throw StorageSchemaError.unsupported("ChatGPT \(name)")
+            }
+            let handle = try FileHandle(forReadingFrom: target)
+            defer { try? handle.close() }
+            let stored = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
+            guard stored.count <= Self.maximumBytes else { throw StorageSchemaError.unsupported("ChatGPT \(name)") }
+            #if os(Windows)
+            let data = try VaultPrivateFile.protectedData(stored, decrypt: true)
+            #else
+            let data = stored
+            #endif
+            try Self.validate(data, name: name)
+            return data
+        } catch {
+            throw StorageSchemaError.unsupported("invalid or unreadable ChatGPT \(name)")
+        }
+    }
+
+    private static func validate(_ data: Data, name: String) throws {
+        do {
+            guard data.count <= maximumBytes else { throw StorageSchemaError.unsupported("ChatGPT \(name)") }
+            let decoder = JSONDecoder()
+            switch name {
+            case "account.json":
+                let value = try decoder.decode(ChatGPTCredential.self, from: data)
+                guard value.schemaVersion == 1, !value.clientID.isEmpty, !value.subject.isEmpty,
+                      !value.accessToken.isEmpty, !value.refreshToken.isEmpty, !value.idToken.isEmpty,
+                      value.expiresAt.timeIntervalSinceReferenceDate.isFinite,
+                      value.earliestRefreshAt?.timeIntervalSinceReferenceDate.isFinite != false else {
+                    throw StorageSchemaError.unsupported("ChatGPT account")
+                }
+            case "usage.json":
+                let value = try decoder.decode(ChatGPTAccountUsage.self, from: data)
+                let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withFullDate]
+                formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                guard value.schemaVersion == 1, (0...1_000_000).contains(value.requests),
+                      let day = formatter.date(from: value.day), formatter.string(from: day) == value.day else {
+                    throw StorageSchemaError.unsupported("ChatGPT usage")
+                }
+            case "welcome.json":
+                let value = try decoder.decode(ChatGPTAccountWelcome.self, from: data)
+                guard value.schemaVersion == 1, value.accounts.count <= 1024 else { throw StorageSchemaError.unsupported("ChatGPT welcome") }
+            case "host.json":
+                let value = try decoder.decode(String.self, from: data)
+                guard value.hasPrefix("urn:uuid:"), UUID(uuidString: String(value.dropFirst(9))) != nil else { throw StorageSchemaError.unsupported("ChatGPT host") }
+            case "registration.json":
+                guard !(try decoder.decode(String.self, from: data)).isEmpty else { throw StorageSchemaError.unsupported("ChatGPT registration") }
+            case "last-request-failure.json":
+                let value = try decoder.decode(ChatGPTFailureDiagnostic.self, from: data)
+                let failure = ChatGPTProviderFailure(statusCode: value.statusCode, code: value.code, requestID: value.requestID, retryAfter: value.retryAfter)
+                guard value.at.timeIntervalSinceReferenceDate.isFinite, (100...599).contains(value.statusCode),
+                      value.code == failure.code, value.requestID == failure.requestID,
+                      value.retryAfter == failure.retryAfter, value.kind == failure.kind.rawValue else {
+                    throw StorageSchemaError.unsupported("ChatGPT diagnostic")
+                }
+            default: throw StorageSchemaError.unsupported("unknown ChatGPT account file")
+            }
+        } catch { throw StorageSchemaError.unsupported("invalid or unsupported ChatGPT \(name)") }
     }
 }
 
@@ -117,10 +229,10 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
     private var lastProviderFailureAt: Date?
     private let now: @Sendable () -> Date
     private var activeRequests: [UUID: Task<(String, Int?, [RuleAICitation]), Error>] = [:]
-    private struct Usage: Codable { var schemaVersion: Int; var day: String; var requests: Int }
+    private typealias Usage = ChatGPTAccountUsage
     private var usage: Usage
     private var welcomeAccounts: Set<String>
-    private struct Welcome: Codable { let schemaVersion: Int; let accounts: Set<String> }
+    private typealias Welcome = ChatGPTAccountWelcome
 
     public init(directory: URL, dailyRequestLimit: Int? = nil, maximumConcurrentClassifications: Int = ClassifierSettings.defaultMaximumConcurrentTaggingRequests, http: ChatGPTHTTPClient = .init(), now: @escaping @Sendable () -> Date = { Date() }, onChange: @escaping @Sendable () -> Void = {}) throws {
         let store = ChatGPTAccountStore(directory: directory)
@@ -433,15 +545,17 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         try Task.checkCancellation()
         guard pending == generation, credential?.accountID == configuration.accountID, !isShuttingDown else { throw CancellationError() }
         if holdFailures { try checkRecovery() }
-        if usage.day != Self.day(now()) { usage = Usage(schemaVersion: 1, day: Self.day(now()), requests: 0) }
-        if let limit = dailyRequestLimit, usage.requests >= limit {
+        var nextUsage = usage
+        if nextUsage.day != Self.day(now()) { nextUsage = Usage(schemaVersion: 1, day: Self.day(now()), requests: 0) }
+        if let limit = dailyRequestLimit, nextUsage.requests >= limit {
             guard holdFailures else { throw CloudClassificationError.usageLimit }
             var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
             let reset = calendar.startOfDay(for: now()).addingTimeInterval(86400)
             throw ChatGPTRecoveryPending(underlying: CloudClassificationError.usageLimit, retryAt: reset)
         }
-        usage.requests += 1
-        try store.write(JSONEncoder().encode(usage), name: "usage.json")
+        nextUsage.requests += 1
+        try store.write(JSONEncoder().encode(nextUsage), name: "usage.json")
+        usage = nextUsage
         let id = UUID(), dispatchEpoch = recoveryEpoch
         onDispatch?()
         let work = Task { try await http.inference(request, token: token, maximumTextBytes: maximumTextBytes, withoutDeadline: true) }
