@@ -407,6 +407,7 @@
     // alone did not make separate WebContent storage caches coherent in tests.
     return (ruleLogRegistration || Promise.resolve({ ok: false, error: "rule-log-registration-unavailable" })).then(function (registration) {
       if (!registration || !registration.ok) return registration || { ok: false, error: "rule-log-registration-unavailable" };
+      if (operation.type === "view-snapshot") operation = Object.assign({}, operation, { viewEpoch: ruleLogViewEpoch });
       return nativeRequest("rule-log-operation", { documentID: nativeReplyDocument, operation: operation },
         { ok: false, error: "rule-log-operation-result-unknown" });
     });

@@ -154,14 +154,24 @@ final class NativeRuleLogDocumentHost {
 
     func perform(_ operation: [String: Any], groups: @escaping () -> [String]?, recipient: WKWebView? = nil,
                  complete: @escaping ([String: Any]) -> Void) {
-        guard !blocked else { complete(failure("rule-log-operation-result-unknown")); return }
-        guard owner != nil, documentID != nil else { complete(failure("rule-log-document-unavailable")); return }
-        guard pending.count < Self.maximumPendingRequests else { complete(failure("rule-log-queue-full")); return }
         var target: Editor?
         if operation["type"] as? String == "view-snapshot" {
-            guard let recipient, operation["selection"] is [String: Any] else { complete(failure("invalid-rule-log-view")); return }
-            target = editor(recipient); target?.usesViewSnapshots = true; target?.active = false; target?.refreshing = true
+            guard let recipient, operation["selection"] is [String: Any],
+                  let epoch = operation["viewEpoch"] as? UInt64 else { complete(failure("invalid-rule-log-view")); return }
+            let candidate = editor(recipient)
+            guard epoch == candidate.viewEpoch else { complete(failure("rule-log-view-stale")); return }
+            target = candidate
         }
+        // Activation only starts an asynchronous RPC. Even a refusal before
+        // admission must end that matching refresh, without activating old rows.
+        let refused = { [self] (message: String) in
+            if let target { settleRefresh(target, generation: target.generation, epoch: target.viewEpoch) }
+            complete(failure(message))
+        }
+        guard !blocked else { refused("rule-log-operation-result-unknown"); return }
+        guard owner != nil, documentID != nil else { refused("rule-log-document-unavailable"); return }
+        guard pending.count < Self.maximumPendingRequests else { refused("rule-log-queue-full"); return }
+        if let target { target.usesViewSnapshots = true; target.active = false; target.refreshing = true }
         pending.append(Request(operation, groups, complete, target: target)); drain()
     }
 
@@ -221,7 +231,19 @@ final class NativeRuleLogDocumentHost {
     private func failAll(_ message: String) {
         let abandoned = (active.map { [$0] } ?? []) + pending
         active = nil; pending.removeAll(); deliveries.removeAll(); activeReply = nil; notificationUnknown = false
-        for request in abandoned { request.reply(failure(message)) }
+        for request in abandoned { abandon(request, message) }
+    }
+
+    private func settleRefresh(_ editor: Editor, generation: UInt64, epoch: UInt64) {
+        guard editor.generation == generation, editor.viewEpoch == epoch else { return }
+        editor.refreshing = false; editor.active = false
+    }
+
+    private func abandon(_ request: Request, _ message: String) {
+        if let target = request.target, let generation = request.targetGeneration, let epoch = request.targetViewEpoch {
+            settleRefresh(target, generation: generation, epoch: epoch)
+        }
+        request.reply(failure(message))
     }
 
     private func skipDeliveries(_ editor: Editor) {
@@ -265,7 +287,7 @@ final class NativeRuleLogDocumentHost {
                     self.blocked = true; self.notificationUnknown = true
                     request.reply(self.failure("rule-log-notification-result-unknown"))
                     let refused = self.pending; self.pending.removeAll()
-                    for queued in refused { queued.reply(self.failure("rule-log-notification-result-unknown")) }
+                    for queued in refused { self.abandon(queued, "rule-log-notification-result-unknown") }
                 }
                 self.settleDeliveries()
             }
@@ -301,7 +323,7 @@ final class NativeRuleLogDocumentHost {
                         self.blocked = true; self.notificationUnknown = true
                         request.reply(self.failure("rule-log-notification-result-unknown"))
                         let refused = self.pending; self.pending.removeAll()
-                        for queued in refused { queued.reply(self.failure("rule-log-notification-result-unknown")) }
+                        for queued in refused { self.abandon(queued, "rule-log-notification-result-unknown") }
                     }
                     self.settleDeliveries()
                 }
