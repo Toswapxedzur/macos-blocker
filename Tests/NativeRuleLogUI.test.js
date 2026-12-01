@@ -76,7 +76,7 @@ function harness() {
     };
     pages.push(p); return p;
   }
-  return { page, feeds, failClear: reply => { clearReply = reply; }, failRead: reply => { readReply = reply; },
+  return { page, feeds, broadcast, failClear: reply => { clearReply = reply; }, failRead: reply => { readReply = reply; },
     deferRead: () => { deferRead = true; }, finishOldRead: () => pendingReads.shift()(),
     finishClear: () => deferredClear(), clearCalls: () => clearCalls };
 }
@@ -117,5 +117,24 @@ function harness() {
   assert.deepEqual(second.rows(), ['fresh-after-Clear'], 'late Clear promise must not erase a fresh later entry');
   assert.deepEqual(otherGroup.rows(), ['B1'], 'another selected rule stays visible');
   assert.equal(second.button.disabled, false);
-  console.log('PASS actual popup + native adapter: failed/unknown Clear, human read errors, all-editor reset, busy control, stale snapshot and fresh post-Clear entry');
+  const reopened = harness(), retained = reopened.page(); await retained.select('a');
+  let selected;
+  retained.context.__cbRequestRuleLogViewSnapshot = selection => { selected = copy(selection); return Promise.resolve({ ok: true }); };
+  await retained.context.__cbRefreshRuleLogView();
+  assert.equal(retained.context.__cbRenderRuleLogSnapshot({ ok: true, entries: [entry('a', 'saved-while-closed')] }, selected).applied, true);
+  assert.deepEqual(retained.rows(), ['saved-while-closed'], 'reattachment replaces stale visible rows from owner snapshot');
+  await retained.context.__cbRefreshRuleLogView(); const beforeReset = selected;
+  reopened.broadcast({ type: 'log-feed-cleared', groupId: 'a' });
+  reopened.broadcast({ type: 'log-feed-entry', entry: entry('a', 'fresh-after-reset') });
+  assert.equal(retained.context.__cbRenderRuleLogSnapshot({ ok: true, entries: [entry('a', 'obsolete')] }, beforeReset).reason, 'selection-changed');
+  assert.deepEqual(retained.rows(), ['fresh-after-reset'], 'late snapshot cannot undo acknowledged Clear and fresh append');
+  await retained.context.__cbRefreshRuleLogView(); const beforeSelection = selected;
+  await retained.select('b');
+  assert.equal(retained.context.__cbRenderRuleLogSnapshot({ ok: true, entries: [entry('a', 'wrong-selection')] }, beforeSelection).reason, 'selection-changed');
+  assert.deepEqual(retained.rows(), ['B1']);
+  await retained.context.__cbRefreshRuleLogView();
+  retained.context.__cbRenderRuleLogSnapshot({ ok: false, error: 'rule-log-queue-full' }, selected);
+  assert.deepEqual(retained.rows(), ['B1'], 'reattachment failure preserves visible rows and surfaces error');
+  assert.match(retained.status.at(-1).message, /log is busy/);
+  console.log('PASS actual popup + native adapter: failed/unknown Clear, human read errors, all-editor reset, busy control, stale snapshot, fresh post-Clear entry and reopen resnapshot');
 })().catch(error => { console.error(error); process.exitCode = 1; });

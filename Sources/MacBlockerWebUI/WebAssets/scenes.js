@@ -73,6 +73,25 @@
     resetLogFeedView();
     if (nativeLogErrorGroup === message.groupId) { nativeLogErrorGroup = null; setStatus("", false); }
   });
+  window.__cbRenderRuleLogSnapshot = function (reply, selection) {
+    if (selection.groupId !== logFeedGroupId || selection.requestId !== logFeedRequestId) {
+      return { applied: false, reason: "selection-changed" };
+    }
+    if (!reply?.ok) { nativeLogFailure(reply, selection.groupId, "read"); return { applied: true }; }
+    resetLogFeedView();
+    for (const entry of reply.entries || []) renderLogFeedEntry(entry);
+    return { applied: true };
+  };
+  window.__cbRefreshRuleLogView = function () {
+    if (typeof window.__cbRequestRuleLogViewSnapshot !== "function") return Promise.resolve();
+    const selection = { groupId: logFeedGroupId, requestId: ++logFeedRequestId };
+    return window.__cbRequestRuleLogViewSnapshot(selection).then(reply => {
+      if (reply?.ok === false) nativeLogFailure(reply, selection.groupId, "read");
+    }).catch(() => nativeLogFailure(null, selection.groupId, "read"));
+  };
+  // Covers first load when the native window attached before the adapter was
+  // available. Later reattachment/key/visibility hooks use this same FIFO path.
+  window.__cbRefreshRuleLogView();
   // End native saved-log consumer adapter.
 
   // Each scene: its stylesheets, its scripts (in order) and its mount markup.

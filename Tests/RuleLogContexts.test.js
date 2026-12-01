@@ -70,7 +70,7 @@ function origin(groups = ['a', 'b'], feeds = { b: [savedEntry('b', 'original B')
       config: ids => context.__cbApplyNativeStore({ blockedGroups: ids.map(group) }),
       get: async groupId => plain(await context.chrome.runtime.sendMessage({ type: 'get-log-feed', groupId })),
       clear: async groupId => plain(await context.chrome.runtime.sendMessage({ type: 'clear-log-feed', groupId })),
-      events, messages,
+      events, messages, context,
       acknowledgeRegistration: () => context.__cbNativeReply(messages.find(m => m.kind === 'rule-log-register').requestId, { ok: true }),
       acknowledgeClear: () => context.__cbNativeReply(messages.find(m => m.kind === 'clear-rule-log').requestId, { ok: true })
     };
@@ -271,6 +271,27 @@ test('native routing uses one owner and readonly broadcasts reach every editor',
   assert.equal((await second.clear('a')).ok, true);
   await first.append([nativeEntry('b', 'after Clear')]);
   assert.deepEqual((await second.get('a')).entries, []);
+});
+
+test('readonly view epochs reject delayed notifications and snapshots without storage writes', async () => {
+  const o = origin(), page = o.page({ nativeBridge: true });
+  await page.get('a');
+  const c = page.context, nonce = c.__cbRuleLogDocumentID();
+  let refreshes = 0, renders = 0;
+  c.__cbRefreshRuleLogView = () => { refreshes++; return Promise.resolve(); };
+  c.__cbRenderRuleLogSnapshot = () => { renders++; return { applied: true }; };
+  const writes = o.logWrites(), events = page.events.length;
+  assert.equal(c.__cbActivateRuleLogView(nonce, 2), true);
+  assert.equal(refreshes, 1);
+  assert.equal(c.__cbDeliverRuleLogEntries([savedEntry('a', 'old')], nonce, 1), false);
+  assert.equal(c.__cbDeliverRuleLogClear('a', nonce, 1), false);
+  assert.equal(c.__cbApplyRuleLogViewSnapshot({ ok: true, entries: [] }, {}, nonce, 1).reason, 'document-changed');
+  assert.equal(renders, 0); assert.equal(page.events.length, events);
+  assert.equal(c.__cbActivateRuleLogView(nonce, 1), false);
+  assert.equal(c.__cbApplyRuleLogViewSnapshot({ ok: true, entries: [] }, {}, nonce, 2).applied, true);
+  assert.equal(c.__cbDeliverRuleLogEntries([savedEntry('a', 'fresh')], nonce, 2), true);
+  assert.equal(renders, 1); assert.equal(page.events.at(-1).entry.message, 'fresh');
+  assert.equal(o.logWrites(), writes);
 });
 
 test('native operations wait for verified registration and never fall back after refusal', async () => {

@@ -209,6 +209,7 @@
   var ruleLogs = Object.create(null);
   var ruleLogStorageError = null;
   var ruleLogRegistration = null;
+  var ruleLogViewEpoch = 0;
   var logFeedCounter = 0;
   var logFeedSession = Date.now() + "-" + Math.random().toString(36).slice(2);
   function loadRuleLogs() {
@@ -418,16 +419,37 @@
     return performRuleLogOperation(operation, groupIDs, false);
   };
 
-  window.__cbDeliverRuleLogEntries = function (entries, documentID) {
-    if (documentID !== nativeReplyDocument) return false;
+  window.__cbDeliverRuleLogEntries = function (entries, documentID, viewEpoch) {
+    if (documentID !== nativeReplyDocument || (viewEpoch !== undefined && viewEpoch !== ruleLogViewEpoch)) return false;
     deliverRuleLogEntries(entries);
     return true;
   };
 
-  window.__cbDeliverRuleLogClear = function (groupId, documentID) {
-    if (documentID !== nativeReplyDocument) return false;
+  window.__cbDeliverRuleLogClear = function (groupId, documentID, viewEpoch) {
+    if (documentID !== nativeReplyDocument || (viewEpoch !== undefined && viewEpoch !== ruleLogViewEpoch)) return false;
     window.__cbDispatchRuntimeMessage({ type: "log-feed-cleared", groupId: groupId });
     return true;
+  };
+
+  window.__cbActivateRuleLogView = function (documentID, viewEpoch) {
+    if (documentID !== nativeReplyDocument || !Number.isSafeInteger(viewEpoch) || viewEpoch < ruleLogViewEpoch) return false;
+    ruleLogViewEpoch = viewEpoch;
+    if (typeof window.__cbRefreshRuleLogView !== "function") return false;
+    Promise.resolve(window.__cbRefreshRuleLogView()).catch(function () {});
+    return true;
+  };
+  window.__cbRequestRuleLogViewSnapshot = function (selection) {
+    if (nativeBridge()) return requestRuleLogOperation({ type: "view-snapshot", selection: selection });
+    return queueLocalRuleLogs(null, function () {
+      var reply = { ok: true, entries: (ruleLogs[selection.groupId] || []).slice() };
+      return window.__cbApplyRuleLogViewSnapshot(reply, selection, nativeReplyDocument, ruleLogViewEpoch);
+    });
+  };
+  window.__cbApplyRuleLogViewSnapshot = function (reply, selection, documentID, viewEpoch) {
+    if (documentID !== nativeReplyDocument || viewEpoch < ruleLogViewEpoch) return { applied: false, reason: "document-changed" };
+    ruleLogViewEpoch = viewEpoch;
+    if (typeof window.__cbRenderRuleLogSnapshot !== "function") return { applied: false, reason: "consumer-unready" };
+    return window.__cbRenderRuleLogSnapshot(reply, selection);
   };
 
   window.__cbApplyNativeRuleLog = function (json) {
@@ -725,7 +747,10 @@
   var logBridge = nativeBridge();
   if (logBridge) {
     ruleLogRegistration = nativeRequest("rule-log-register", { documentID: nativeReplyDocument },
-      { ok: false, error: "rule-log-registration-result-unknown" });
+      { ok: false, error: "rule-log-registration-result-unknown" }).then(function (reply) {
+      if (reply?.ok && Number.isSafeInteger(reply.viewEpoch)) ruleLogViewEpoch = reply.viewEpoch;
+      return reply;
+    });
   }
 
   // The native inventory includes running apps outside Applications. Fetch it

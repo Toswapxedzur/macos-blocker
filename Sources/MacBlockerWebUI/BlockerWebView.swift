@@ -279,6 +279,8 @@ public struct BlockerWebView: NSViewRepresentable {
         private var ruleLogNavigationGeneration: UInt64 = 0
         private var hostedEditorWindow = false
         private var editorCloseObserver: NSObjectProtocol?
+        private var editorKeyObservers: [NSObjectProtocol] = []
+        private var editorVisibilityObserver: NSKeyValueObservation?
 
         init(
             store: BlockerWebStore,
@@ -317,6 +319,7 @@ public struct BlockerWebView: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(observer)
             }
             if let observer = editorCloseObserver { NotificationCenter.default.removeObserver(observer) }
+            for observer in editorKeyObservers { NotificationCenter.default.removeObserver(observer) }
             if let wv = webView {
                 wv.configuration.userContentController.removeScriptMessageHandler(forName: "cbBridge")
             }
@@ -408,6 +411,8 @@ public struct BlockerWebView: NSViewRepresentable {
 
         fileprivate func editorWindowChanged(_ view: WKWebView, _ window: NSWindow?) {
             if let observer = editorCloseObserver { NotificationCenter.default.removeObserver(observer); editorCloseObserver = nil }
+            for observer in editorKeyObservers { NotificationCenter.default.removeObserver(observer) }
+            editorKeyObservers.removeAll(); editorVisibilityObserver = nil
             MainActor.assumeIsolated {
                 if let window {
                     hostedEditorWindow = true
@@ -416,6 +421,20 @@ public struct BlockerWebView: NSViewRepresentable {
                         object: window, queue: .main) { [weak view] _ in
                         guard let view else { return }
                         MainActor.assumeIsolated { NativeRuleLogDocumentHost.shared.editorDetached(view) }
+                    }
+                    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+                        editorKeyObservers.append(NotificationCenter.default.addObserver(forName: name, object: window,
+                            queue: .main) { [weak view] _ in
+                            guard let view else { return }
+                            MainActor.assumeIsolated { NativeRuleLogDocumentHost.shared.editorAttached(view) }
+                        })
+                    }
+                    editorVisibilityObserver = window.observe(\.isVisible, options: [.new]) { [weak view] window, _ in
+                        guard let view else { return }
+                        MainActor.assumeIsolated {
+                            if window.isVisible { NativeRuleLogDocumentHost.shared.editorAttached(view) }
+                            else { NativeRuleLogDocumentHost.shared.editorDetached(view) }
+                        }
                     }
                 } else if hostedEditorWindow { NativeRuleLogDocumentHost.shared.editorDetached(view) }
             }
@@ -466,6 +485,7 @@ public struct BlockerWebView: NSViewRepresentable {
                 }
                 MainActor.assumeIsolated {
                     NativeRuleLogDocumentHost.shared.perform(operation, groups: nativeRuleLogGroupIDs,
+                        recipient: operation["type"] as? String == "view-snapshot" ? webView : nil,
                         complete: { [weak self] result in self?.nativeReply(body, result) })
                 }
             case "conversation-settings":

@@ -8,6 +8,7 @@
 - `RuleLogShim.test.js`: isolated script regression.
 - `RuleLogContexts.test.js`: actual-shim shared-storage regressions for simultaneous editor contexts, Clear/deletion, current-byte refusal and log caps.
 - `NativeRuleLogHostProbe.swift`: standalone Mini-only hidden, ephemeral actual-host regression; compile with `NativeRuleLogDocumentHost.swift`, pass the exact shim path and SHA256. No installed-app acceptance.
+- `NativeRuleLogWindowProbe.swift`: Mini-only actual hidden zero-alpha NSWindow close/reopen with the same WKWebView, retained owner FIFO, actual popup consumers and Mac adapter; no SwiftUI reuse or installed-app claim. The leased runner stages hash-pinned consumer fixtures.
 - `NativeRuleLogUI.test.js`: actual generated popup log functions plus Mac-only scenes adapter, with isolated DOM/transport adapters.
 - `WebUI/`: native contract test sources.
 
