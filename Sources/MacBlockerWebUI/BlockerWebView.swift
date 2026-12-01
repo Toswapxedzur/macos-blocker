@@ -355,7 +355,7 @@ public struct BlockerWebView: NSViewRepresentable {
         private func pushNativeStore() {
             guard let webView, let raw = store.loadRawJSON() else { return }
             let escaped = BlockerWebView.javaScriptStringLiteral(raw)
-            webView.evaluateJavaScript("window.__cbApplyNativeStore(\(escaped));", completionHandler: nil)
+            webView.evaluateJavaScript("void window.__cbApplyNativeStore(\(escaped));", completionHandler: nil)
         }
 
         private func pushClusters() {
@@ -387,7 +387,7 @@ public struct BlockerWebView: NSViewRepresentable {
         private func pushRuleLog() {
             guard let webView, let provider = ruleLogJSON,
                   let json = provider(), !json.isEmpty else { return }
-            webView.evaluateJavaScript("window.__cbApplyNativeRuleLog(\(json));", completionHandler: nil)
+            webView.evaluateJavaScript("void window.__cbApplyNativeRuleLog(\(json));", completionHandler: nil)
         }
 
         public func userContentController(

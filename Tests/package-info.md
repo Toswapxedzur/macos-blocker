@@ -6,6 +6,7 @@
 - `MacBlockerMacControlTests/`: native contract test sources.
 - `NativeEditorShim.test.js`: isolated script regression.
 - `RuleLogShim.test.js`: isolated script regression.
+- `RuleLogContexts.test.js`: actual-shim shared-storage regressions for simultaneous editor contexts, Clear/deletion, current-byte refusal and log caps.
 - `WebUI/`: native contract test sources.
 
 `MacBlockerAppFeatureTests/ManagedRuleTimeChecks.swift` shares native timer/hub/persistence checks between XCTest and a disposable CLI probe on hosts without XCTest. `ManagedRuleTimeTests.swift` registers them with XCTest. These checks do not start a listener or a GUI app.

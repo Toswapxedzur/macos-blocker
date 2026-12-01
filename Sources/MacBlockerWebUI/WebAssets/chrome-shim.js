@@ -117,10 +117,10 @@
       var previous = store;
       store = incoming;
       delete store.ruleLog;
-      pruneRuleLogs();
       try {
         window.localStorage.setItem(STORE_KEY, JSON.stringify(store));
       } catch (_) {}
+      var logsUpdated = pruneRuleLogs();
       var changes = {};
       var keys = {};
       var k;
@@ -142,6 +142,7 @@
         if (differs) changes[k] = { oldValue: oldVal, newValue: newVal };
       }
       if (Object.keys(changes).length > 0) notifyChanges(changes);
+      return logsUpdated;
     } catch (_) {}
   };
 
@@ -209,7 +210,9 @@
   var ruleLogStorageError = null;
   var logFeedCounter = 0;
   var logFeedSession = Date.now() + "-" + Math.random().toString(36).slice(2);
-  try {
+  function loadRuleLogs() {
+    var logs = Object.create(null);
+    var versioned = true, groupsJSON = "{}";
     var rawLogs = window.localStorage.getItem(RULE_LOG_KEY);
     if (rawLogs !== null) {
       var savedDocument = JSON.parse(rawLogs);
@@ -224,6 +227,7 @@
         savedLogs = savedDocument.groups;
       } else {
         savedLogs = savedDocument; // Best-effort import of the pre-Beta unversioned map.
+        versioned = false;
       }
       Object.keys(savedLogs).forEach(function (groupId) {
         var entries = savedLogs[groupId];
@@ -234,9 +238,14 @@
             || !Number.isFinite(entry.ts) || (entry.level !== "log" && entry.level !== "error")
             || typeof entry.eventType !== "string" || typeof entry.message !== "string";
         })) throw Error("Invalid rule-log storage. Saved logs are preserved.");
-        ruleLogs[groupId] = entries.slice(-200);
+        logs[groupId] = entries.slice(-200);
       });
+      groupsJSON = JSON.stringify(savedLogs);
     }
+    return { groups: logs, versioned: versioned, groupsJSON: groupsJSON };
+  }
+  try {
+    ruleLogs = loadRuleLogs().groups;
   } catch (error) {
     ruleLogs = Object.create(null);
     ruleLogStorageError = String(error && error.message || error);
@@ -264,27 +273,68 @@
     }
   }
 
-  function persistRuleLogs() {
+  // A second editor can append or Clear while this page remains open. Always
+  // start from the current saved map, never merge this page's obsolete copy:
+  // merging would resurrect cleared/deleted entries. Revalidate on EVERY read
+  // and write so a later unsupported/malformed document remains untouched too.
+  // Only queueRuleLogs may call this: localStorage itself does not make the
+  // read/modify/write sequence atomic across WebContent processes.
+  function updateRuleLogs(change) {
     if (ruleLogStorageError) return false;
+    var previous = ruleLogs;
     try {
+      var current = loadRuleLogs();
+      ruleLogs = current.groups;
+      // Another editor may already have removed a group. Its current mirror
+      // wins over this page's older roster, including for late native batches.
+      var rawStore = window.localStorage.getItem(STORE_KEY);
+      var currentStore = rawStore === null ? store : JSON.parse(rawStore);
+      if (!currentStore || Array.isArray(currentStore) || typeof currentStore !== "object"
+          || (currentStore.blockedGroups !== undefined && !Array.isArray(currentStore.blockedGroups))) {
+        throw Error("Invalid rule-log group snapshot. Saved logs are preserved.");
+      }
+      var ids = new Set((currentStore.blockedGroups || []).map(function (group) { return group.id; }));
+      if (change) change(ids);
+      Object.keys(ruleLogs).forEach(function (id) { if (!ids.has(id)) delete ruleLogs[id]; });
       trimRuleLogs();
-      window.localStorage.setItem(RULE_LOG_KEY, JSON.stringify({ version: RULE_LOG_VERSION, groups: ruleLogs }));
+      // A feed read or configuration refresh usually changes no log data.
+      // Avoid rewriting it at all, preserving exact bytes and leaving fewer
+      // opportunities for another WebKit context's write to be overwritten.
+      if (!current.versioned || JSON.stringify(ruleLogs) !== current.groupsJSON) {
+        window.localStorage.setItem(RULE_LOG_KEY, JSON.stringify({ version: RULE_LOG_VERSION, groups: ruleLogs }));
+      }
       return true;
     } catch (error) {
+      ruleLogs = previous;
       ruleLogStorageError = String(error && error.message || error);
       return false;
     }
   }
 
+  function queueRuleLogs(change, result) {
+    if (ruleLogStorageError) return Promise.resolve({ ok: false, error: ruleLogStorageError });
+    function refused(error) {
+      ruleLogStorageError = String(error && error.message || error);
+      return { ok: false, error: ruleLogStorageError };
+    }
+    try {
+      // Web Locks are origin-wide, including separate WebContent processes.
+      // A page-local Promise tail or a localStorage lock key cannot protect
+      // Clear/prune from another page appending between its read and write.
+      if (!navigator.locks || typeof navigator.locks.request !== "function") {
+        return Promise.resolve(refused(Error("Rule-log synchronization unavailable. Saved logs are preserved.")));
+      }
+      return navigator.locks.request(RULE_LOG_KEY, function () {
+        if (!updateRuleLogs(change)) return { ok: false, error: ruleLogStorageError };
+        // Snapshot responses and publish committed entries while still holding
+        // the lock, so a later Clear cannot be followed by an older delivery.
+        return result ? result() : { ok: true };
+      }).catch(refused);
+    } catch (error) { return Promise.resolve(refused(error)); }
+  }
+
   function pruneRuleLogs() {
-    if (ruleLogStorageError) return false;
-    var ids = new Set((store.blockedGroups || []).map(function (group) { return group.id; }));
-    var previous = ruleLogs;
-    ruleLogs = Object.assign(Object.create(null), ruleLogs);
-    Object.keys(ruleLogs).forEach(function (id) { if (!ids.has(id)) delete ruleLogs[id]; });
-    if (persistRuleLogs()) return true;
-    ruleLogs = previous;
-    return false;
+    return queueRuleLogs();
   }
 
   function nativeLogToFeedEntry(e) {
@@ -302,15 +352,22 @@
     try {
       var entries = typeof json === "string" ? JSON.parse(json) : json;
       if (!Array.isArray(entries)) return;
-      entries.forEach(function (nativeEntry) {
-        var entry = nativeLogToFeedEntry(nativeEntry);
-        if (!entry) return;
-        var feed = ruleLogs[entry.groupId] || [];
-        feed.push(entry);
-        ruleLogs[entry.groupId] = feed.slice(-200);
-        window.__cbDispatchRuntimeMessage({ type: "log-feed-entry", entry: entry });
+      var accepted = [];
+      return queueRuleLogs(function (ids) {
+        entries.forEach(function (nativeEntry) {
+          var entry = nativeLogToFeedEntry(nativeEntry);
+          if (!entry || !ids.has(entry.groupId)) return;
+          var feed = ruleLogs[entry.groupId] || [];
+          feed.push(entry);
+          ruleLogs[entry.groupId] = feed.slice(-200);
+          accepted.push(entry);
+        });
+      }, function () {
+        accepted.forEach(function (entry) {
+          window.__cbDispatchRuntimeMessage({ type: "log-feed-entry", entry: entry });
+        });
+        return { ok: true };
       });
-      pruneRuleLogs();
     } catch (_) {}
   };
 
@@ -483,17 +540,15 @@
           return reply;
         });
       case "get-log-feed":
-        if (!pruneRuleLogs()) return Promise.resolve({ ok: false, error: ruleLogStorageError });
-        return Promise.resolve({ ok: true, entries: (ruleLogs[message.groupId] || []).slice() });
+        return queueRuleLogs(null, function () {
+          return { ok: true, entries: (ruleLogs[message.groupId] || []).slice() };
+        });
       case "clear-log-feed":
-        if (ruleLogStorageError) return Promise.resolve({ ok: false, error: ruleLogStorageError });
-        var oldFeed = ruleLogs[message.groupId];
-        delete ruleLogs[message.groupId];
-        if (!persistRuleLogs()) {
-          if (oldFeed) ruleLogs[message.groupId] = oldFeed;
-          return Promise.resolve({ ok: false, error: ruleLogStorageError });
-        }
-        return nativeRequest("clear-rule-log", message, { ok: true });
+        return queueRuleLogs(function () { delete ruleLogs[message.groupId]; }, function () {
+          // Send the pending-native-buffer clear before releasing the lock;
+          // its acknowledgement remains part of the existing Clear promise.
+          return nativeRequest("clear-rule-log", message, { ok: true });
+        });
       case "run-custom-group":
         // The rule loads in Mac Vault's own engine; its load result comes back.
         return nativeRequest("run-custom-group", message, { ok: false, error: "rules-not-running" });
