@@ -10,6 +10,90 @@
 (function () {
   "use strict";
 
+  // Native saved-log consumer adapter. The popup remains a generated mirror.
+  // Its browser Clear is optimistic; native persistence requires an acknowledged
+  // operation and a read-only reset delivered to every current editor.
+  const previousLogClear = clearLogFeed;
+  let nativeLogClearPending = false;
+  let nativeLogErrorGroup = null;
+  function nativeLogText(key, fallback) {
+    const translated = t(key);
+    return translated && translated !== key ? translated : fallback;
+  }
+  function nativeLogFailure(reply, groupId, action) {
+    if (groupId !== logFeedGroupId) return;
+    const error = String(reply?.error || "");
+    let message;
+    if (error.includes("unknown")) {
+      message = nativeLogText("native.log.errorUnknown", "Could not confirm the log change. Saved entries may have changed.");
+    } else if (error.includes("queue-full") || error.includes("registration-full")) {
+      message = nativeLogText("native.log.errorBusy", "The log is busy. Try again after the current operation finishes.");
+    } else if (error.startsWith("rule-log-")) {
+      message = nativeLogText("native.log.errorNotReady", "The log is not ready. Try again after Vault finishes loading.");
+    } else {
+      message = error || (action === "read"
+        ? nativeLogText("native.log.errorRead", "Could not read the saved log.")
+        : nativeLogText("native.log.errorClear", "Could not clear the saved log."));
+    }
+    nativeLogErrorGroup = groupId;
+    setStatus(message, true);
+  }
+  loadLogFeedSnapshot = async function () {
+    const groupId = logFeedGroupId;
+    const requestId = ++logFeedRequestId;
+    if (!logFeedList || !groupId) return;
+    try {
+      const reply = await chrome.runtime.sendMessage({ type: "get-log-feed", groupId });
+      if (requestId !== logFeedRequestId || groupId !== logFeedGroupId) return;
+      if (!reply?.ok) { nativeLogFailure(reply, groupId, "read"); return; }
+      for (const entry of reply.entries || []) renderLogFeedEntry(entry);
+    } catch (_) { nativeLogFailure(null, groupId, "read"); }
+  };
+  clearLogFeed = async function () {
+    const groupId = logFeedGroupId;
+    if (!groupId || nativeLogClearPending) return;
+    ++logFeedRequestId;
+    nativeLogClearPending = true;
+    if (logFeedClear) logFeedClear.disabled = true;
+    try {
+      const reply = await chrome.runtime.sendMessage({ type: "clear-log-feed", groupId });
+      if (!reply?.ok) nativeLogFailure(reply, groupId, "clear");
+      // Do not reset on this promise's completion: a fresh post-Clear entry
+      // may already have arrived. The native reset barrier supplies ordering.
+    } catch (_) { nativeLogFailure(null, groupId, "clear"); }
+    finally { nativeLogClearPending = false; if (logFeedClear) logFeedClear.disabled = false; }
+  };
+  if (logFeedClear) {
+    logFeedClear.removeEventListener("click", previousLogClear);
+    logFeedClear.addEventListener("click", clearLogFeed);
+  }
+  chrome.runtime.onMessage.addListener(message => {
+    if (message?.type !== "log-feed-cleared" || message.groupId !== logFeedGroupId) return;
+    ++logFeedRequestId;
+    resetLogFeedView();
+    if (nativeLogErrorGroup === message.groupId) { nativeLogErrorGroup = null; setStatus("", false); }
+  });
+  window.__cbRenderRuleLogSnapshot = function (reply, selection) {
+    if (selection.groupId !== logFeedGroupId || selection.requestId !== logFeedRequestId) {
+      return { applied: false, reason: "selection-changed" };
+    }
+    if (!reply?.ok) { nativeLogFailure(reply, selection.groupId, "read"); return { applied: true }; }
+    resetLogFeedView();
+    for (const entry of reply.entries || []) renderLogFeedEntry(entry);
+    return { applied: true };
+  };
+  window.__cbRefreshRuleLogView = function () {
+    if (typeof window.__cbRequestRuleLogViewSnapshot !== "function") return Promise.resolve();
+    const selection = { groupId: logFeedGroupId, requestId: ++logFeedRequestId };
+    return window.__cbRequestRuleLogViewSnapshot(selection).then(reply => {
+      if (reply?.ok === false) nativeLogFailure(reply, selection.groupId, "read");
+    }).catch(() => nativeLogFailure(null, selection.groupId, "read"));
+  };
+  // Covers first load when the native window attached before the adapter was
+  // available. Later reattachment/key/visibility hooks use this same FIFO path.
+  window.__cbRefreshRuleLogView();
+  // End native saved-log consumer adapter.
+
   // Each scene: its stylesheets, its scripts (in order) and its mount markup.
   const SCENES = {
     classifier: {

@@ -29,8 +29,9 @@ public struct BlockerWebView: NSViewRepresentable {
     /// app layer (which can import AppKit / MacControl); nil on platforms with
     /// no native app list.
     private let appInventoryJSON: (() -> String?)?
-    /// Supplies rule-log entries as a JSON array string. Called on the 1-second
-    /// push timer; entries are forwarded to `window.__cbApplyNativeRuleLog`.
+    /// Supplies rule-log entries as a JSON array string. The 1-second push timer
+    /// drains it only when the shared native log host is idle, then enqueues the
+    /// batch synchronously for the single persistence document.
     private let ruleLogJSON: (() -> String?)?
     private let onClearRuleLog: ((String) -> Void)?
     /// Invoked (on the main thread) right after the editor's store has been
@@ -112,7 +113,8 @@ public struct BlockerWebView: NSViewRepresentable {
         }
 
         let webView = SceneHostingWebView(frame: .zero, configuration: config)
-        webView.onWindowChanged = { [scenes] view, window in
+        webView.onWindowChanged = { [scenes, coordinator = context.coordinator] view, window in
+            coordinator.editorWindowChanged(view, window)
             for scene in scenes { scene.windowChanged(view, window) }
         }
         webView.uiDelegate = context.coordinator
@@ -273,6 +275,12 @@ public struct BlockerWebView: NSViewRepresentable {
         // GroupStore.save) so the open editor re-seeds instead of showing a stale
         // tree. Retained so deinit can detach it.
         private var groupStoreObserver: NSObjectProtocol?
+        private var ruleLogDocumentID: String?
+        private var ruleLogNavigationGeneration: UInt64 = 0
+        private var hostedEditorWindow = false
+        private var editorCloseObserver: NSObjectProtocol?
+        private var editorKeyObservers: [NSObjectProtocol] = []
+        private var editorVisibilityObserver: NSKeyValueObservation?
 
         init(
             store: BlockerWebStore,
@@ -310,6 +318,8 @@ public struct BlockerWebView: NSViewRepresentable {
             if let observer = groupStoreObserver {
                 NotificationCenter.default.removeObserver(observer)
             }
+            if let observer = editorCloseObserver { NotificationCenter.default.removeObserver(observer) }
+            for observer in editorKeyObservers { NotificationCenter.default.removeObserver(observer) }
             if let wv = webView {
                 wv.configuration.userContentController.removeScriptMessageHandler(forName: "cbBridge")
             }
@@ -355,7 +365,7 @@ public struct BlockerWebView: NSViewRepresentable {
         private func pushNativeStore() {
             guard let webView, let raw = store.loadRawJSON() else { return }
             let escaped = BlockerWebView.javaScriptStringLiteral(raw)
-            webView.evaluateJavaScript("window.__cbApplyNativeStore(\(escaped));", completionHandler: nil)
+            webView.evaluateJavaScript("void window.__cbApplyNativeStore(\(escaped));", completionHandler: nil)
         }
 
         private func pushClusters() {
@@ -385,9 +395,58 @@ public struct BlockerWebView: NSViewRepresentable {
         }
 
         private func pushRuleLog() {
-            guard let webView, let provider = ruleLogJSON,
-                  let json = provider(), !json.isEmpty else { return }
-            webView.evaluateJavaScript("window.__cbApplyNativeRuleLog(\(json));", completionHandler: nil)
+            guard let provider = ruleLogJSON else { return }
+            MainActor.assumeIsolated {
+                NativeRuleLogDocumentHost.shared.appendIfReady(drain: provider, groups: nativeRuleLogGroupIDs)
+            }
+        }
+
+        private func nativeRuleLogGroupIDs() -> [String]? {
+            guard let raw = store.loadRawJSON(), let data = raw.data(using: .utf8),
+                  let snapshot = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let groups = snapshot["blockedGroups"] as? [[String: Any]] else { return nil }
+            let ids = groups.compactMap { $0["id"] as? String }
+            return ids.count == groups.count && Set(ids).count == ids.count ? ids : nil
+        }
+
+        fileprivate func editorWindowChanged(_ view: WKWebView, _ window: NSWindow?) {
+            if let observer = editorCloseObserver { NotificationCenter.default.removeObserver(observer); editorCloseObserver = nil }
+            for observer in editorKeyObservers { NotificationCenter.default.removeObserver(observer) }
+            editorKeyObservers.removeAll(); editorVisibilityObserver = nil
+            MainActor.assumeIsolated {
+                if let window {
+                    hostedEditorWindow = true
+                    NativeRuleLogDocumentHost.shared.editorAttached(view)
+                    editorCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                        object: window, queue: .main) { [weak view] _ in
+                        guard let view else { return }
+                        MainActor.assumeIsolated { NativeRuleLogDocumentHost.shared.editorDetached(view) }
+                    }
+                    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+                        editorKeyObservers.append(NotificationCenter.default.addObserver(forName: name, object: window,
+                            queue: .main) { [weak view] _ in
+                            guard let view else { return }
+                            MainActor.assumeIsolated { NativeRuleLogDocumentHost.shared.editorAttached(view) }
+                        })
+                    }
+                    editorVisibilityObserver = window.observe(\.isVisible, options: [.new]) { [weak view] window, _ in
+                        guard let view else { return }
+                        MainActor.assumeIsolated {
+                            if window.isVisible { NativeRuleLogDocumentHost.shared.editorAttached(view) }
+                            else { NativeRuleLogDocumentHost.shared.editorDetached(view) }
+                        }
+                    }
+                } else if hostedEditorWindow { NativeRuleLogDocumentHost.shared.editorDetached(view) }
+            }
+        }
+
+        public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            ruleLogNavigationGeneration &+= 1; ruleLogDocumentID = nil
+            MainActor.assumeIsolated { NativeRuleLogDocumentHost.shared.documentWillChange(webView) }
+        }
+
+        public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            MainActor.assumeIsolated { NativeRuleLogDocumentHost.shared.documentDidCommit(webView) }
         }
 
         public func userContentController(
@@ -402,6 +461,33 @@ public struct BlockerWebView: NSViewRepresentable {
             }
 
             switch kind {
+            case "rule-log-register":
+                guard Self.isTrustedEditorFrame(isMainFrame: message.frameInfo.isMainFrame, url: message.frameInfo.request.url),
+                      let payload = body["message"] as? [String: Any],
+                      let documentID = payload["documentID"] as? String, !documentID.isEmpty, documentID.count <= 128,
+                      let webView else { return }
+                let navigationGeneration = ruleLogNavigationGeneration
+                MainActor.assumeIsolated {
+                    NativeRuleLogDocumentHost.shared.register(webView, documentID: documentID) { [weak self] reply in
+                        guard let self else { return }
+                        if reply["ok"] as? Bool == true, self.ruleLogNavigationGeneration == navigationGeneration {
+                            self.ruleLogDocumentID = documentID
+                        }
+                        self.nativeReply(body, reply)
+                    }
+                }
+            case "rule-log-operation":
+                guard Self.isTrustedEditorFrame(isMainFrame: message.frameInfo.isMainFrame, url: message.frameInfo.request.url),
+                      let payload = body["message"] as? [String: Any],
+                      let documentID = payload["documentID"] as? String, documentID == ruleLogDocumentID,
+                      let operation = payload["operation"] as? [String: Any] else {
+                    nativeReply(body, ["ok": false, "error": "invalid-rule-log-sender"]); return
+                }
+                MainActor.assumeIsolated {
+                    NativeRuleLogDocumentHost.shared.perform(operation, groups: nativeRuleLogGroupIDs,
+                        recipient: operation["type"] as? String == "view-snapshot" ? webView : nil,
+                        complete: { [weak self] result in self?.nativeReply(body, result) })
+                }
             case "conversation-settings":
                 guard Self.isTrustedEditorFrame(isMainFrame: message.frameInfo.isMainFrame,
                                                 url: message.frameInfo.request.url) else { return }
@@ -654,6 +740,8 @@ public struct BlockerWebView: NSViewRepresentable {
         /// The page (all scenes) died with its web content process: load it
         /// again and let each scene catch up.
         public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            ruleLogNavigationGeneration &+= 1; ruleLogDocumentID = nil
+            MainActor.assumeIsolated { NativeRuleLogDocumentHost.shared.documentWillChange(webView) }
             let controller = webView.configuration.userContentController
             controller.removeAllUserScripts()
             BlockerWebView.addUserScripts(to: controller, store: store)
