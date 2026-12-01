@@ -19,7 +19,9 @@ function origin(groups = ['a', 'b'], feeds = { b: [savedEntry('b', 'original B')
     lockTail = pending.catch(() => {});
     return pending;
   } };
-  function page({ delayClear = false } = {}) {
+  let nativeOwner, ownerDocumentID, nativeTail = Promise.resolve();
+  const nativePages = new Map();
+  function page({ delayClear = false, nativeBridge = false, deferRegistration = false, rejectRegistration = false } = {}) {
     const events = [], messages = [], timers = [];
     const context = vm.createContext({ console, URL, Date, Set, Math, Promise, TextEncoder, setTimeout, clearTimeout,
       navigator: { language: 'en', ...(locksAvailable ? { locks } : {}) },
@@ -35,10 +37,31 @@ function origin(groups = ['a', 'b'], feeds = { b: [savedEntry('b', 'original B')
         removeItem: key => storage.delete(key) },
       location: { href: 'cbasset://app/popup.html', origin: 'cbasset://app' }, addEventListener() {} });
     context.window = context;
-    if (delayClear) {
+    if (delayClear || nativeBridge) {
       context.setTimeout = callback => { timers.push(callback); return timers.length; };
       context.clearTimeout = () => {};
-      context.webkit = { messageHandlers: { cbBridge: { postMessage: message => messages.push(plain(message)) } } };
+      context.webkit = { messageHandlers: { cbBridge: { postMessage: message => {
+        if (message.kind === 'rule-log-register') {
+          nativePages.set(context, message.message.documentID);
+          if (!nativeOwner) { nativeOwner = context; ownerDocumentID = message.message.documentID; }
+          if (deferRegistration) messages.push(plain(message));
+          else context.__cbNativeReply(message.requestId, { ok: !rejectRegistration, error: rejectRegistration ? 'registration-refused' : undefined });
+        } else if (message.kind === 'rule-log-operation') {
+          // Dataless bridge adapter only; actual Swift host/queue acceptance is
+          // a separate real-WKWebView check. Execute the actual owner shim.
+          const work = async () => {
+            const ids = JSON.parse(storage.get(STORE_KEY)).blockedGroups.map(g => g.id);
+            const reply = await nativeOwner.__cbPerformRuleLogOperation(message.message.operation, ids, ownerDocumentID);
+            if (reply.ok && message.message.operation.type === 'append') {
+              for (const [page, nonce] of nativePages) page.__cbDeliverRuleLogEntries(reply.entries, nonce);
+            }
+            context.__cbNativeReply(message.requestId, reply);
+          };
+          nativeTail = nativeTail.then(work);
+        } else if (message.kind === 'clear-rule-log' && !delayClear) {
+          context.__cbNativeReply(message.requestId, { ok: true });
+        } else messages.push(plain(message));
+      } } } };
     }
     vm.runInContext(script, context, { filename: 'chrome-shim.js' });
     context.chrome.runtime.onMessage.addListener(message => events.push(plain(message)));
@@ -48,6 +71,7 @@ function origin(groups = ['a', 'b'], feeds = { b: [savedEntry('b', 'original B')
       get: async groupId => plain(await context.chrome.runtime.sendMessage({ type: 'get-log-feed', groupId })),
       clear: async groupId => plain(await context.chrome.runtime.sendMessage({ type: 'clear-log-feed', groupId })),
       events, messages,
+      acknowledgeRegistration: () => context.__cbNativeReply(messages.find(m => m.kind === 'rule-log-register').requestId, { ok: true }),
       acknowledgeClear: () => context.__cbNativeReply(messages.find(m => m.kind === 'clear-rule-log').requestId, { ok: true })
     };
   }
@@ -233,6 +257,40 @@ test('Clear keeps its promise and origin lock until native pending-buffer acknow
   await append;
   assert.equal(o.doc().groups.a, undefined);
   assert.deepEqual(o.doc().groups.b.map(e => e.message), ['old B', 'new B']);
+});
+
+test('native routing uses one owner and readonly broadcasts reach every editor', async () => {
+  const o = origin(), first = o.page({ nativeBridge: true }), second = o.page({ nativeBridge: true });
+  await second.append([nativeEntry('a', 'from second'), nativeEntry('a', 'explicit error', { source: 'page-error' })]);
+  const expected = (await second.get('a')).entries;
+  assert.deepEqual(first.events.map(m => m.entry), expected);
+  assert.deepEqual(second.events.map(m => m.entry), expected);
+  const writes = o.logWrites();
+  assert.deepEqual((await first.get('a')).entries, expected);
+  assert.equal(o.logWrites(), writes, 'broadcast and feed reads must not introduce recipient storage writes');
+  assert.equal((await second.clear('a')).ok, true);
+  await first.append([nativeEntry('b', 'after Clear')]);
+  assert.deepEqual((await second.get('a')).entries, []);
+});
+
+test('native operations wait for verified registration and never fall back after refusal', async () => {
+  const o = origin(), p = o.page({ nativeBridge: true, deferRegistration: true });
+  let finished = false;
+  const append = p.append([nativeEntry('a', 'after verified registration')]).then(reply => { finished = true; return reply; });
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(finished, false);
+  assert.equal(o.logWrites(), 0);
+  p.acknowledgeRegistration();
+  assert.equal((await append).ok, true);
+  assert.equal(o.doc().groups.a[0].message, 'after verified registration');
+
+  const refused = origin(), q = refused.page({ nativeBridge: true, rejectRegistration: true });
+  const before = refused.raw();
+  assert.equal((await q.append([nativeEntry('a', 'must not write unlocked')])).ok, false);
+  assert.equal((await q.get('b')).ok, false);
+  assert.equal((await q.clear('b')).ok, false);
+  assert.equal(refused.logWrites(), 0);
+  assert.equal(refused.raw(), before);
 });
 
 (async () => {

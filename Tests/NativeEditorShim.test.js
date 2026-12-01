@@ -27,7 +27,15 @@ function page({ bridge = true, oldMirror } = {}) {
     localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     location: { href: 'cbasset://app/popup.html', origin: 'cbasset://app' }, addEventListener() {} });
   context.window = context;
-  if (bridge) context.webkit = { messageHandlers: { cbBridge: { postMessage: message => messages.push(plain(message)) } } };
+  if (bridge) context.webkit = { messageHandlers: { cbBridge: { postMessage: message => {
+    // This suite isolates editor transport. The native log host and its async
+    // consumers have their own actual-shim and real-WKWebView acceptance checks.
+    if (message.kind === 'rule-log-register') { context.__cbNativeReply(message.requestId, { ok: true }); return; }
+    if (message.kind === 'rule-log-operation') {
+      context.__cbNativeReply(message.requestId, { ok: false, error: 'log-host-outside-editor-test' }); return;
+    }
+    messages.push(plain(message));
+  } } } };
   for (const file of ['platform-profiles.js', 'group-actions.js', 'group-scopes.js', 'chrome-shim.js']) vm.runInContext(source(file), context, { filename: file });
   context.IS_NATIVE_DESKTOP = true; context.LOCAL_OWNER = 'desktop'; context.BLOCKED_GROUPS_KEY = 'blockedGroups';
   context.state = { groups: plain(initial.blockedGroups) };
