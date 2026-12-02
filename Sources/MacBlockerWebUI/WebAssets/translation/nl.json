@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT heeft accounttoegang voor dit verzoek geweigerd. ({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT heeft dit verzoek afgewezen. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT is tijdelijk niet beschikbaar. ({details})",
-  "classifier.cloud.recoveryHint": "Nog niet verzonden verzoeken worden automatisch hervat. Na antwoorden met een ongeldig formaat wordt opnieuw geprobeerd wanneer de video weer verschijnt. Opnieuw proberen maakt andere mislukte verzoeken opnieuw mogelijk bij het verschijnen van de video, zonder opgeslagen video’s opnieuw te verwerken."
+  "classifier.cloud.recoveryHint": "Nog niet verzonden verzoeken worden automatisch hervat. Na antwoorden met een ongeldig formaat wordt opnieuw geprobeerd wanneer de video weer verschijnt. Opnieuw proberen maakt andere mislukte verzoeken opnieuw mogelijk bij het verschijnen van de video, zonder opgeslagen video’s opnieuw te verwerken.",
+  "native.log.errorUnknown": "De wijziging in het logboek kon niet worden bevestigd. Opgeslagen vermeldingen kunnen zijn gewijzigd.",
+  "native.log.errorBusy": "Het logboek is bezet. Probeer het opnieuw nadat de huidige bewerking is voltooid.",
+  "native.log.errorNotReady": "Het logboek is nog niet gereed. Probeer het opnieuw nadat Vault is geladen.",
+  "native.log.errorRead": "Het opgeslagen logboek kon niet worden gelezen.",
+  "native.log.errorClear": "Het opgeslagen logboek kon niet worden gewist."
 }

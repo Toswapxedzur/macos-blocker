@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT đã từ chối quyền truy cập của tài khoản cho yêu cầu này. ({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT đã từ chối yêu cầu này. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT tạm thời không khả dụng. ({details})",
-  "classifier.cloud.recoveryHint": "Các yêu cầu chưa được gửi sẽ tự động tiếp tục. Câu trả lời có định dạng không hợp lệ được thử lại khi video xuất hiện lại. Thử lại cho phép thử lại các yêu cầu lỗi khác khi video xuất hiện lại, không xử lý lại toàn bộ video đã lưu."
+  "classifier.cloud.recoveryHint": "Các yêu cầu chưa được gửi sẽ tự động tiếp tục. Câu trả lời có định dạng không hợp lệ được thử lại khi video xuất hiện lại. Thử lại cho phép thử lại các yêu cầu lỗi khác khi video xuất hiện lại, không xử lý lại toàn bộ video đã lưu.",
+  "native.log.errorUnknown": "Không thể xác nhận thay đổi nhật ký. Các mục đã lưu có thể đã thay đổi.",
+  "native.log.errorBusy": "Nhật ký đang bận. Hãy thử lại sau khi thao tác hiện tại hoàn tất.",
+  "native.log.errorNotReady": "Nhật ký chưa sẵn sàng. Hãy thử lại sau khi Vault tải xong.",
+  "native.log.errorRead": "Không thể đọc nhật ký đã lưu.",
+  "native.log.errorClear": "Không thể xóa nhật ký đã lưu."
 }

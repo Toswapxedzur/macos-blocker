@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT hat den Kontozugriff für diese Anfrage verweigert. ({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT hat diese Anfrage abgelehnt. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT ist vorübergehend nicht verfügbar. ({details})",
-  "classifier.cloud.recoveryHint": "Noch nicht gesendete Anfragen werden automatisch wieder aufgenommen. Nach fehlerhaft formatierten Antworten wird erst erneut versucht, wenn das Video wieder erscheint. „Erneut versuchen“ gibt andere Fehler für das Wiedererscheinen frei, ohne gespeicherte Videos erneut abzuarbeiten."
+  "classifier.cloud.recoveryHint": "Noch nicht gesendete Anfragen werden automatisch wieder aufgenommen. Nach fehlerhaft formatierten Antworten wird erst erneut versucht, wenn das Video wieder erscheint. „Erneut versuchen“ gibt andere Fehler für das Wiedererscheinen frei, ohne gespeicherte Videos erneut abzuarbeiten.",
+  "native.log.errorUnknown": "Die Änderung am Protokoll konnte nicht bestätigt werden. Gespeicherte Einträge könnten sich geändert haben.",
+  "native.log.errorBusy": "Das Protokoll ist ausgelastet. Versuchen Sie es erneut, sobald der aktuelle Vorgang abgeschlossen ist.",
+  "native.log.errorNotReady": "Das Protokoll ist noch nicht bereit. Versuchen Sie es erneut, sobald Vault vollständig geladen ist.",
+  "native.log.errorRead": "Das gespeicherte Protokoll konnte nicht gelesen werden.",
+  "native.log.errorClear": "Das gespeicherte Protokoll konnte nicht geleert werden."
 }

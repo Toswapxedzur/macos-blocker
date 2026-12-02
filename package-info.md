@@ -1,6 +1,6 @@
 # macosBlocker — Mac Vault (native macOS app)
 
-- **4.0.2 candidate (2026-11-14):** Classifier Retry keeps saved ChatGPT failures held until a later browser appearance. A failure proven to precede model dispatch can retry on reappearance without a click. Mini2 builds and focused Classifier tests pass; signing, notarization and installed compatibility acceptance are separate release steps.
+- **4.0.3/build23 source preparation (2026-12-02):** The five native saved-log error messages now have entries in all20 existing language catalogs. Classifier recovery and native log behavior are unchanged from build22. Build22's packages and acceptance receipts remain bound to their original source; build23 packaging and installed acceptance are pending. Public publication remains held.
 
 > 🤖 **AI protocol:** Read `../package-info.md` (group), the group `AGENTS.md`, and `../misc/project-memory/PROJECT-MEMORY.md` before working here. Update this file when the folder changes. Never delete without owner consent; keep secrets out of git.
 

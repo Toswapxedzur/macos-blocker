@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT bu istek için hesabın erişimini reddetti. ({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT bu isteği reddetti. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT geçici olarak kullanılamıyor. ({details})",
-  "classifier.cloud.recoveryHint": "Henüz gönderilmemiş istekler otomatik olarak sürdürülür. Geçersiz biçimli yanıtlardan sonra yalnızca video yeniden göründüğünde tekrar denenir. Yeniden dene, kaydedilmiş videoları topluca yeniden işlemeden diğer başarısız isteklerin de video yeniden göründüğünde denenmesini sağlar."
+  "classifier.cloud.recoveryHint": "Henüz gönderilmemiş istekler otomatik olarak sürdürülür. Geçersiz biçimli yanıtlardan sonra yalnızca video yeniden göründüğünde tekrar denenir. Yeniden dene, kaydedilmiş videoları topluca yeniden işlemeden diğer başarısız isteklerin de video yeniden göründüğünde denenmesini sağlar.",
+  "native.log.errorUnknown": "Günlük değişikliği doğrulanamadı. Kaydedilmiş girdiler değişmiş olabilir.",
+  "native.log.errorBusy": "Günlük meşgul. Geçerli işlem tamamlandıktan sonra yeniden deneyin.",
+  "native.log.errorNotReady": "Günlük henüz hazır değil. Vault yüklemeyi tamamladıktan sonra yeniden deneyin.",
+  "native.log.errorRead": "Kaydedilmiş günlük okunamadı.",
+  "native.log.errorClear": "Kaydedilmiş günlük temizlenemedi."
 }

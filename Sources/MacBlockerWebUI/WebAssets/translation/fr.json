@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT a refusé l’accès du compte pour cette requête. ({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT a rejeté cette requête. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT est temporairement indisponible. ({details})",
-  "classifier.cloud.recoveryHint": "Les requêtes non encore envoyées reprennent automatiquement. Les réponses au format non valide sont retentées lorsque la vidéo réapparaît. Réessayer autorise les autres échecs à être retentés à la réapparition des vidéos, sans retraiter les vidéos enregistrées."
+  "classifier.cloud.recoveryHint": "Les requêtes non encore envoyées reprennent automatiquement. Les réponses au format non valide sont retentées lorsque la vidéo réapparaît. Réessayer autorise les autres échecs à être retentés à la réapparition des vidéos, sans retraiter les vidéos enregistrées.",
+  "native.log.errorUnknown": "Impossible de confirmer la modification du journal. Les entrées enregistrées ont peut-être changé.",
+  "native.log.errorBusy": "Le journal est occupé. Réessayez une fois l’opération en cours terminée.",
+  "native.log.errorNotReady": "Le journal n’est pas prêt. Réessayez une fois le chargement de Vault terminé.",
+  "native.log.errorRead": "Impossible de lire le journal enregistré.",
+  "native.log.errorClear": "Impossible d’effacer le journal enregistré."
 }

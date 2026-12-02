@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT 拒绝了此请求的账户访问权限。({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT 拒绝了此请求。({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT 暂时不可用。({details})",
-  "classifier.cloud.recoveryHint": "尚未发送的请求会自动恢复。收到格式无效的回答后，只有当视频再次出现时才会重试。点击重试会允许其他失败请求在对应视频再次出现时重试，不会重新处理所有已保存的视频。"
+  "classifier.cloud.recoveryHint": "尚未发送的请求会自动恢复。收到格式无效的回答后，只有当视频再次出现时才会重试。点击重试会允许其他失败请求在对应视频再次出现时重试，不会重新处理所有已保存的视频。",
+  "native.log.errorUnknown": "无法确认日志变更。已保存的条目可能已发生变化。",
+  "native.log.errorBusy": "日志正忙。请在当前操作完成后重试。",
+  "native.log.errorNotReady": "日志尚未就绪。请在 Vault 加载完成后重试。",
+  "native.log.errorRead": "无法读取已保存的日志。",
+  "native.log.errorClear": "无法清空已保存的日志。"
 }

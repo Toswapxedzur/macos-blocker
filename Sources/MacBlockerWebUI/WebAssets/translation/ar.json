@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "رفض ChatGPT وصول الحساب لهذا الطلب. ({details})",
   "classifier.notice.chatGPTRequestRejected": "رفض ChatGPT هذا الطلب. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT غير متاح مؤقتًا. ({details})",
-  "classifier.cloud.recoveryHint": "تُستأنف الطلبات التي لم تُرسل تلقائيًا. تُعاد محاولة الإجابات ذات التنسيق غير الصالح عند ظهور الفيديو مجددًا. تتيح إعادة المحاولة معالجة الإخفاقات الأخرى عند ظهور فيديوهاتها مجددًا، دون إعادة معالجة الفيديوهات المحفوظة."
+  "classifier.cloud.recoveryHint": "تُستأنف الطلبات التي لم تُرسل تلقائيًا. تُعاد محاولة الإجابات ذات التنسيق غير الصالح عند ظهور الفيديو مجددًا. تتيح إعادة المحاولة معالجة الإخفاقات الأخرى عند ظهور فيديوهاتها مجددًا، دون إعادة معالجة الفيديوهات المحفوظة.",
+  "native.log.errorUnknown": "تعذّر تأكيد التغيير في السجل. ربما تغيّرت الإدخالات المحفوظة.",
+  "native.log.errorBusy": "السجل مشغول. حاول مجددًا بعد انتهاء العملية الحالية.",
+  "native.log.errorNotReady": "السجل غير جاهز. حاول مجددًا بعد اكتمال تحميل Vault.",
+  "native.log.errorRead": "تعذّرت قراءة السجل المحفوظ.",
+  "native.log.errorClear": "تعذّر مسح السجل المحفوظ."
 }

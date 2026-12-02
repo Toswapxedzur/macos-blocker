@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT denied account access for this request. ({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT rejected this request. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT is temporarily unavailable. ({details})",
-  "classifier.cloud.recoveryHint": "Requests that have not been sent recover automatically. Malformed answers retry when the video appears again. Retry enables other failures on reappearance without replaying saved videos."
+  "classifier.cloud.recoveryHint": "Requests that have not been sent recover automatically. Malformed answers retry when the video appears again. Retry enables other failures on reappearance without replaying saved videos.",
+  "native.log.errorUnknown": "Could not confirm the log change. Saved entries may have changed.",
+  "native.log.errorBusy": "The log is busy. Try again after the current operation finishes.",
+  "native.log.errorNotReady": "The log is not ready. Try again after Vault finishes loading.",
+  "native.log.errorRead": "Could not read the saved log.",
+  "native.log.errorClear": "Could not clear the saved log."
 }

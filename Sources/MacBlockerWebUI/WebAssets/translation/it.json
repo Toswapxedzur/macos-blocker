@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT ha negato l’accesso dell’account per questa richiesta. ({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT ha rifiutato questa richiesta. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT non è momentaneamente disponibile. ({details})",
-  "classifier.cloud.recoveryHint": "Le richieste non ancora inviate riprendono automaticamente. Dopo una risposta con formato non valido, si riprova quando il video riappare. Riprova abilita gli altri errori al successivo riapparire dei video, senza rielaborare quelli salvati."
+  "classifier.cloud.recoveryHint": "Le richieste non ancora inviate riprendono automaticamente. Dopo una risposta con formato non valido, si riprova quando il video riappare. Riprova abilita gli altri errori al successivo riapparire dei video, senza rielaborare quelli salvati.",
+  "native.log.errorUnknown": "Impossibile confermare la modifica al registro. Le voci salvate potrebbero essere cambiate.",
+  "native.log.errorBusy": "Il registro è occupato. Riprova al termine dell’operazione in corso.",
+  "native.log.errorNotReady": "Il registro non è ancora pronto. Riprova quando Vault ha terminato il caricamento.",
+  "native.log.errorRead": "Impossibile leggere il registro salvato.",
+  "native.log.errorClear": "Impossibile svuotare il registro salvato."
 }

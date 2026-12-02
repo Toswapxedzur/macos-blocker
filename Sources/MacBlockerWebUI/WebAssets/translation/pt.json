@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "O ChatGPT negou o acesso da conta para esta solicitação. ({details})",
   "classifier.notice.chatGPTRequestRejected": "O ChatGPT rejeitou esta solicitação. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "O ChatGPT está temporariamente indisponível. ({details})",
-  "classifier.cloud.recoveryHint": "As solicitações ainda não enviadas são retomadas automaticamente. Respostas com formato inválido são tentadas novamente quando o vídeo reaparece. Tentar novamente permite repetir outras falhas quando seus vídeos reaparecem, sem reprocessar os vídeos salvos."
+  "classifier.cloud.recoveryHint": "As solicitações ainda não enviadas são retomadas automaticamente. Respostas com formato inválido são tentadas novamente quando o vídeo reaparece. Tentar novamente permite repetir outras falhas quando seus vídeos reaparecem, sem reprocessar os vídeos salvos.",
+  "native.log.errorUnknown": "Não foi possível confirmar a alteração no registro. As entradas salvas podem ter mudado.",
+  "native.log.errorBusy": "O registro está ocupado. Tente novamente quando a operação atual terminar.",
+  "native.log.errorNotReady": "O registro ainda não está pronto. Tente novamente quando o Vault terminar de carregar.",
+  "native.log.errorRead": "Não foi possível ler o registro salvo.",
+  "native.log.errorClear": "Não foi possível limpar o registro salvo."
 }

@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT menolak akses akun untuk permintaan ini. ({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT menolak permintaan ini. ({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT tidak tersedia untuk sementara. ({details})",
-  "classifier.cloud.recoveryHint": "Permintaan yang belum dikirim dilanjutkan kembali secara otomatis. Jawaban dengan format tidak valid dicoba ulang saat video muncul lagi. Coba ulang mengizinkan kegagalan lain dicoba saat videonya muncul lagi, tanpa memproses ulang video yang tersimpan."
+  "classifier.cloud.recoveryHint": "Permintaan yang belum dikirim dilanjutkan kembali secara otomatis. Jawaban dengan format tidak valid dicoba ulang saat video muncul lagi. Coba ulang mengizinkan kegagalan lain dicoba saat videonya muncul lagi, tanpa memproses ulang video yang tersimpan.",
+  "native.log.errorUnknown": "Perubahan log tidak dapat dikonfirmasi. Entri tersimpan mungkin telah berubah.",
+  "native.log.errorBusy": "Log sedang sibuk. Coba lagi setelah operasi saat ini selesai.",
+  "native.log.errorNotReady": "Log belum siap. Coba lagi setelah Vault selesai dimuat.",
+  "native.log.errorRead": "Log tersimpan tidak dapat dibaca.",
+  "native.log.errorClear": "Log tersimpan tidak dapat dihapus."
 }

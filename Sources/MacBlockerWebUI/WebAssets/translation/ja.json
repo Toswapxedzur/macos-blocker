@@ -1379,5 +1379,10 @@
   "classifier.notice.chatGPTAccessDenied": "ChatGPT がこのリクエストに対するアカウントのアクセスを拒否しました。({details})",
   "classifier.notice.chatGPTRequestRejected": "ChatGPT がこのリクエストを拒否しました。({details})",
   "classifier.notice.chatGPTServiceUnavailable": "ChatGPT は一時的に利用できません。({details})",
-  "classifier.cloud.recoveryHint": "未送信のリクエストは自動で再開します。形式が不正な回答が返った場合は、その動画が再び表示されたときに再試行します。「再試行」は、保存済みの動画をまとめて処理し直すことなく、ほかの失敗したリクエストも動画の再表示時に再試行できるようにします。"
+  "classifier.cloud.recoveryHint": "未送信のリクエストは自動で再開します。形式が不正な回答が返った場合は、その動画が再び表示されたときに再試行します。「再試行」は、保存済みの動画をまとめて処理し直すことなく、ほかの失敗したリクエストも動画の再表示時に再試行できるようにします。",
+  "native.log.errorUnknown": "ログの変更を確認できませんでした。保存済みの項目が変更されている可能性があります。",
+  "native.log.errorBusy": "ログは処理中です。現在の操作が完了してから、もう一度お試しください。",
+  "native.log.errorNotReady": "ログの準備ができていません。Vault の読み込みが完了してから、もう一度お試しください。",
+  "native.log.errorRead": "保存済みのログを読み取れませんでした。",
+  "native.log.errorClear": "保存済みのログを消去できませんでした。"
 }
