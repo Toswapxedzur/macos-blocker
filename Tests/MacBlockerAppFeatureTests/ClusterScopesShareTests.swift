@@ -116,6 +116,81 @@ final class ClusterScopesShareTests: XCTestCase {
         XCTAssertEqual(ConnectionHub.scopeEntryKey(merged[2]), "site")
         XCTAssertEqual(merged[2]["sites"] as? [String], ["a.com"], "the incoming version of a shared entry wins")
     }
+
+    func testScalarEditsKeepSharedScopeOrderForEitherSenderAndInitialOrder() throws {
+        let apps: [[String: Any]] = [["id": "apps-1", "surface": "apps", "platform": NSNull(), "apps": [["id": "com.example.Game"]]]]
+        let site: [[String: Any]] = [["id": "site-1", "surface": "site", "platform": NSNull(), "sites": ["example.com"]]]
+        for order in [["macapp", "chrome"], ["chrome", "macapp"]] {
+            let hub = linkedHub()
+            for (index, program) in order.enumerated() {
+                hub.applySync(program: program, groupId: program == "macapp" ? "m1" : "c1",
+                              contribution: ["scalars": ["name": "Focus"], "scopes": program == "macapp" ? apps : site],
+                              ts: Double(index + 1))
+            }
+            let original = try XCTUnwrap(sharedScopes(hub))
+            XCTAssertEqual(keys(original), order.map { $0 == "macapp" ? "apps" : "site" })
+            for (index, program) in ["macapp", "chrome", "macapp"].enumerated() {
+                // Older browser frames echo the whole shared definition;
+                // native frames may carry only their own Apps lines.
+                let echoed = program == "macapp" ? apps : original
+                hub.applySync(program: program, groupId: program == "macapp" ? "m1" : "c1",
+                              contribution: ["scalars": ["name": "Renamed \(index)"], "scopes": echoed],
+                              ts: Double(10 + index))
+                XCTAssertEqual(WebStoreDocument.canonicalJSON(sharedScopes(hub)),
+                               WebStoreDocument.canonicalJSON(original), "\(program) must not move unchanged chips")
+                let document = hub.overlayShared(onto: ["blockedGroups": [["id": "m1"]]])
+                XCTAssertEqual((document["blockedGroups"] as? [[String: Any]])?.first?["name"] as? String, "Renamed \(index)")
+            }
+        }
+    }
+
+    func testActualScopeEditsAndOrderedTargetsStillPropagate() throws {
+        let hub = linkedHub()
+        let apps: [[String: Any]] = [["id": "apps-1", "surface": "apps", "apps": [["id": "com.example.First"], ["id": "com.example.Second"]]]]
+        let sites: [[String: Any]] = [
+            ["id": "site-1", "entryID": "site:first", "surface": "site", "sites": ["one.example", "two.example"]],
+            ["id": "site-2", "entryID": "site:second", "surface": "site", "sites": ["three.example"]]
+        ]
+        hub.applySync(program: "macapp", groupId: "m1", contribution: ["scopes": apps], ts: 1)
+        hub.applySync(program: "chrome", groupId: "c1", contribution: ["scopes": sites], ts: 2)
+        let original = try XCTUnwrap(sharedScopes(hub))
+        let browserLines = original.filter { $0["surface"] as? String != "apps" }
+        var editedApps = apps
+        editedApps[0]["apps"] = [["id": "com.example.Second"], ["id": "com.example.First"]]
+        hub.applySync(program: "macapp", groupId: "m1", contribution: ["scalars": ["name": "Focus"], "scopes": editedApps], ts: 10)
+        XCTAssertEqual(WebStoreDocument.canonicalJSON(sharedScopes(hub)),
+                       WebStoreDocument.canonicalJSON(browserLines + editedApps), "target array order is meaningful")
+        var editedSites = Array(browserLines.reversed())
+        editedSites[1]["sites"] = ["two.example", "one.example"]
+        hub.applySync(program: "chrome", groupId: "c1", contribution: ["scalars": ["name": "Focus"], "scopes": editedSites], ts: 20)
+        XCTAssertEqual(WebStoreDocument.canonicalJSON(sharedScopes(hub)),
+                       WebStoreDocument.canonicalJSON(editedApps + editedSites), "real line reordering and nested edits still win")
+        hub.applySync(program: "chrome", groupId: "c1", contribution: ["scalars": ["name": "Focus"], "scopes": sites], ts: 15)
+        XCTAssertEqual(WebStoreDocument.canonicalJSON(sharedScopes(hub)),
+                       WebStoreDocument.canonicalJSON(editedApps + editedSites), "stale line edits stay refused")
+    }
+
+    func testScalarEditScopeOrderSurvivesRegistryRestore() throws {
+        let suite = "ClusterScopesShareTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hub = ConnectionHub(registryDefaults: defaults)
+        hub.setRoster(program: "macapp", groups: [["id": "m1", "name": "Focus"]])
+        hub.setRoster(program: "chrome", groups: [["id": "c1", "name": "Focus"]])
+        XCTAssertNil(hub.linkGroups(program: "macapp", groupId: "m1", targetProgram: "chrome", targetGroupId: "c1"))
+        let apps: [[String: Any]] = [["id": "apps-1", "surface": "apps", "apps": [["id": "com.example.Game"]]]]
+        let site: [[String: Any]] = [["id": "site-1", "surface": "site", "sites": ["example.com"]]]
+        hub.applySync(program: "macapp", groupId: "m1", contribution: ["scopes": apps], ts: 1)
+        hub.applySync(program: "chrome", groupId: "c1", contribution: ["scopes": site], ts: 2)
+        let original = try XCTUnwrap(sharedScopes(hub))
+        hub.applySync(program: "macapp", groupId: "m1", contribution: ["scalars": ["name": "Renamed"], "scopes": apps], ts: 10)
+        let restarted = ConnectionHub(registryDefaults: defaults)
+        restarted.restoreClustersLocked()
+        XCTAssertEqual(WebStoreDocument.canonicalJSON(sharedScopes(restarted)),
+                       WebStoreDocument.canonicalJSON(original), "the saved registry keeps the visible order across restart")
+        let restored = restarted.overlayShared(onto: ["blockedGroups": [["id": "m1"]]])
+        XCTAssertEqual((restored["blockedGroups"] as? [[String: Any]])?.first?["name"] as? String, "Renamed")
+    }
     func testRepeatedPlatformEntriesMergeByIdentity() {
         let existing: [[String: Any]] = [
             ["surface": "items", "platform": "youtube", "entryID": "youtube:shorts", "form": "short"],

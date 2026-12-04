@@ -2173,7 +2173,12 @@ final class ConnectionHub: ObservableObject {
                         origins: &cluster.scopeOrigins, origin: Self.scopeOrigin(program: program, groupID: groupId, entry: ""),
                         preferIncomingBase: priority, retainedSeed: cluster.id)
                 } else if wins {
-                    cluster.sharedScopes = theirs + own
+                    // Scalar edits echo scopes too; unchanged lines keep their
+                    // positions among the other program's visible chips.
+                    let previousOwn = cluster.sharedScopes.filter { Self.lineOwner(line: $0) == owner }
+                    if WebStoreDocument.canonicalJSON(previousOwn) != WebStoreDocument.canonicalJSON(own) {
+                        cluster.sharedScopes = theirs + own
+                    }
                     for line in own where (line["surface"] as? String) == "site" {
                         let key = Self.scopeEntryKey(line)
                         if cluster.scopeOrigins[key] == nil { cluster.scopeOrigins[key] = Self.scopeOrigin(program: program, groupID: groupId, entry: key) }
