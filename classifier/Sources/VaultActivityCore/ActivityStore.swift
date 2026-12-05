@@ -26,7 +26,14 @@ public final class ActivityStore: @unchecked Sendable {
     private var browserGrantOrder: [Int] = []
     private static let maximumBrowserGrantRevisions = 256
     private var settingsObservers: [UUID: @Sendable (ActivitySettingsSnapshot) -> Void] = [:]
-    public private(set) var storageIssue: String?
+    // A healthy read of another file must not hide a refusal. Write failures
+    // remain visible until a successful retry, even when the old file is readable.
+    private var readIssues: [String: String] = [:]
+    private var writeIssues: [String: String] = [:]
+    public var storageIssue: String? {
+        lock.lock(); defer { lock.unlock() }
+        return readIssues.values.sorted().first ?? writeIssues.values.sorted().first
+    }
 
     private static let settingsFileName = "settings.json"
     private static let webIconsFileName = "web-icons.json"
@@ -114,7 +121,7 @@ public final class ActivityStore: @unchecked Sendable {
 
     private func commitSettingsLocked(_ settings: ActivitySettings) -> ActivitySettingsSnapshot? {
         guard settingsRevision < ActivitySettingsSnapshot.maxRevision else {
-            storageIssue = "Activity settings revision limit reached; saved data is preserved."
+            writeIssues["settings-revision-limit"] = "Activity settings revision limit reached; saved data is preserved."
             return nil
         }
         guard write(encode(settings), to: rootDirectory.appendingPathComponent(Self.settingsFileName)) else { return nil }
@@ -558,8 +565,10 @@ public final class ActivityStore: @unchecked Sendable {
             for url in dayFiles(for: category) {
                 guard let day = dayDate(fromFileName: url.deletingPathExtension().lastPathComponent),
                       day < cutoff else { continue }
-                guard (try? policy(for: url).checkDestination(url)) != nil else { continue }
-                try? fileManager.removeItem(at: url)
+                do {
+                    try policy(for: url).checkDestination(url)
+                    removeItemLocked(at: url)
+                } catch { readIssues[issueKey(url)] = error.localizedDescription }
             }
         }
         pruneFactsLocked()
@@ -570,24 +579,57 @@ public final class ActivityStore: @unchecked Sendable {
     public func deleteAllRecords() {
         lock.lock(); defer { lock.unlock() }
         for category in ActivityCategory.allCases {
-            try? fileManager.removeItem(at: categoryDirectory(category))
+            removeItemLocked(at: categoryDirectory(category))
         }
-        try? fileManager.removeItem(at: rootDirectory.appendingPathComponent(Self.webIconsFileName))
-        try? fileManager.removeItem(at: rootDirectory.appendingPathComponent(Self.factsFileName))
+        removeItemLocked(at: rootDirectory.appendingPathComponent(Self.webIconsFileName))
+        removeItemLocked(at: rootDirectory.appendingPathComponent(Self.factsFileName))
     }
 
     public func delete(category: ActivityCategory) {
         lock.lock(); defer { lock.unlock() }
-        try? fileManager.removeItem(at: categoryDirectory(category))
+        removeItemLocked(at: categoryDirectory(category))
         if category == .webVisit {
-            try? fileManager.removeItem(at: rootDirectory.appendingPathComponent(Self.webIconsFileName))
+            removeItemLocked(at: rootDirectory.appendingPathComponent(Self.webIconsFileName))
         }
         if category == .contentWatched {
-            try? fileManager.removeItem(at: rootDirectory.appendingPathComponent(Self.factsFileName))
+            removeItemLocked(at: rootDirectory.appendingPathComponent(Self.factsFileName))
         }
     }
 
     // MARK: - Paths
+
+    private func issueKey(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    private func isMissingFile(_ error: Error) -> Bool {
+        var detail = error as NSError
+        for _ in 0..<8 {
+            if detail.domain == NSPOSIXErrorDomain { return detail.code == Int(POSIXErrorCode.ENOENT.rawValue) }
+            if let underlying = detail.userInfo[NSUnderlyingErrorKey] as? NSError {
+                detail = underlying
+                continue
+            }
+            return detail.domain == NSCocoaErrorDomain
+                && (detail.code == NSFileNoSuchFileError || detail.code == NSFileReadNoSuchFileError)
+        }
+        return false
+    }
+
+    private func removeItemLocked(at url: URL) {
+        var path = issueKey(url)
+        do { try fileManager.removeItem(at: url) }
+        catch {
+            guard isMissingFile(error) else {
+                writeIssues[path] = error.localizedDescription
+                return
+            }
+        }
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        let prefix = path + "/"
+        readIssues = readIssues.filter { $0.key != path && !$0.key.hasPrefix(prefix) }
+        writeIssues = writeIssues.filter { $0.key != path && !$0.key.hasPrefix(prefix) }
+    }
 
     private func categoryDirectory(_ category: ActivityCategory) -> URL {
         rootDirectory.appendingPathComponent(category.rawValue, isDirectory: true)
@@ -637,33 +679,39 @@ public final class ActivityStore: @unchecked Sendable {
     }
 
     private func readValue<T: Decodable>(_ type: T.Type, at url: URL) -> T? {
-        guard fileManager.fileExists(atPath: url.path) else { return nil }
         do {
             let data = try Data(contentsOf: url)
             let schema = policy(for: url)
             let payload = try schema.payload(from: data)
             let result = try Self.makeDecoder().decode(type, from: payload)
+            readIssues.removeValue(forKey: issueKey(url))
             // Wrap only after the compatible alpha payload was fully decoded.
             if payload == data { _ = write(payload, to: url) }
             return result
         } catch {
-            storageIssue = error.localizedDescription
+            if isMissingFile(error) { readIssues.removeValue(forKey: issueKey(url)) }
+            else { readIssues[issueKey(url)] = error.localizedDescription }
             return nil
         }
     }
 
     @discardableResult
     private func write(_ data: Data, to url: URL) -> Bool {
-        guard !data.isEmpty else { return false }
+        guard !data.isEmpty else {
+            writeIssues[issueKey(url)] = "Activity data could not be encoded. Saved data is preserved."
+            return false
+        }
         do {
             try VaultPrivateFile.createDirectory(at: url.deletingLastPathComponent(), fileManager: fileManager)
             let schema = policy(for: url)
             try schema.checkDestination(url)
             try schema.wrap(data).write(to: url, options: .atomic)
             try? VaultPrivateFile.restrict(url, fileManager: fileManager)
+            readIssues.removeValue(forKey: issueKey(url))
+            writeIssues.removeValue(forKey: issueKey(url))
             return true
         } catch {
-            storageIssue = error.localizedDescription
+            writeIssues[issueKey(url)] = error.localizedDescription
             return false
         }
     }
