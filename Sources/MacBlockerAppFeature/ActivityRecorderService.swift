@@ -24,7 +24,7 @@ public final class ActivityRecorderService {
         self.store = store
         self.accumulator = ActivityUsageAccumulator(maxStepSeconds: maxStepSeconds)
         self.settings = store.loadSettings()
-        store.prune(settings: settings)
+        store.prune()
     }
 
     public func stop() {

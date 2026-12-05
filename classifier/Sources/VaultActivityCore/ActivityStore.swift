@@ -124,7 +124,7 @@ public final class ActivityStore: @unchecked Sendable {
             writeIssues["settings-revision-limit"] = "Activity settings revision limit reached; saved data is preserved."
             return nil
         }
-        guard write(encode(settings), to: rootDirectory.appendingPathComponent(Self.settingsFileName)) else { return nil }
+        guard write(settings, to: rootDirectory.appendingPathComponent(Self.settingsFileName)) else { return nil }
         settingsRevision += 1
         settingsChangedAtMs = now().timeIntervalSince1970 * 1_000
         for revision in browserGrantOrder {
@@ -201,7 +201,7 @@ public final class ActivityStore: @unchecked Sendable {
             return encode(saved) == encode(clipped) ? .alreadyStored : .rejected
         }
         records.append(clipped)
-        return write(encode(records), to: url) ? .stored : .pending
+        return write(records, to: url) ? .stored : .pending
     }
 
     // MARK: - Website icons (favicons, supplied by the extension as data URIs)
@@ -225,7 +225,7 @@ public final class ActivityStore: @unchecked Sendable {
         for key in Array(current.keys) where current.count > Self.maxWebIcons && icons[key] == nil {
             current.removeValue(forKey: key)
         }
-        write(encode(current), to: rootDirectory.appendingPathComponent(Self.webIconsFileName))
+        write(current, to: rootDirectory.appendingPathComponent(Self.webIconsFileName))
     }
 
     private func loadWebIconsLocked() -> [String: String] {
@@ -273,7 +273,7 @@ public final class ActivityStore: @unchecked Sendable {
             if video.tags == nil, let tags = entry.tags, !tags.isEmpty { video.tags = tags }
             if video.author != nil || video.tags != nil { file.videos[entry.videoKey] = video }
         }
-        if file != before { write(encode(file), to: rootDirectory.appendingPathComponent(Self.factsFileName)) }
+        if file != before { write(file, to: rootDirectory.appendingPathComponent(Self.factsFileName)) }
     }
 
     private struct SavedVideo: Codable, Equatable {
@@ -298,14 +298,17 @@ public final class ActivityStore: @unchecked Sendable {
         var file = loadFactsLocked()
         guard !file.videos.isEmpty else { return }
         var kept = Set<String>()
-        for url in dayFiles(for: .contentWatched) {
-            for record in readRecords(at: url) { kept.insert(record.key) }
+        guard let files = dayFiles(for: .contentWatched) else { return }
+        for url in files where dayDate(fromFileName: url.deletingPathExtension().lastPathComponent) != nil {
+            // An unreadable day is unknown history, not proof its facts are unused.
+            guard let records = readValue([ActivityRecord].self, at: url) else { return }
+            for record in records { kept.insert(record.key) }
         }
         let before = file
         file.videos = file.videos.filter { kept.contains($0.key) }
         let named = Set(file.videos.values.compactMap(\.author))
         file.authors = file.authors.filter { named.contains($0.key) }
-        if file != before { write(encode(file), to: rootDirectory.appendingPathComponent(Self.factsFileName)) }
+        if file != before { write(file, to: rootDirectory.appendingPathComponent(Self.factsFileName)) }
     }
 
     // MARK: - Colours (owner rule 2026-09-29)
@@ -325,7 +328,7 @@ public final class ActivityStore: @unchecked Sendable {
             next += 1
             added = true
         }
-        if added { write(encode(mapping), to: url) }
+        if added { write(mapping, to: url) }
         return mapping
     }
 
@@ -359,7 +362,7 @@ public final class ActivityStore: @unchecked Sendable {
         case .failure(let refusal):
             return .failure(refusal)
         case .success(let saved):
-            guard write(encode(saved.groups), to: rootDirectory.appendingPathComponent(Self.groupsFileName)) else { return .failure(.storageUnavailable) }
+            guard write(saved.groups, to: rootDirectory.appendingPathComponent(Self.groupsFileName)) else { return .failure(.storageUnavailable) }
             return .success(saved.id)
         }
     }
@@ -370,7 +373,7 @@ public final class ActivityStore: @unchecked Sendable {
         var groups = loadGroupsLocked()
         guard let index = groups.firstIndex(where: { $0.id == id }) else { return false }
         groups.remove(at: index)
-        return write(encode(groups), to: rootDirectory.appendingPathComponent(Self.groupsFileName))
+        return write(groups, to: rootDirectory.appendingPathComponent(Self.groupsFileName))
     }
 
     /// Every app and website seen in the last `days` days, most used first —
@@ -401,7 +404,7 @@ public final class ActivityStore: @unchecked Sendable {
         var records = readRecords(at: url)
         guard !records.contains(where: { $0.id == record.id }) else { return false }
         records.append(record)
-        return write(encode(records), to: url)
+        return write(records, to: url)
     }
 
     // MARK: - Aggregation (dashboard)
@@ -415,7 +418,7 @@ public final class ActivityStore: @unchecked Sendable {
     ) -> [ActivityAggregate] {
         lock.lock(); defer { lock.unlock() }
         var totals: [String: (label: String, seconds: Double)] = [:]
-        for record in records(category: category, from: start, to: end) {
+        for record in recordsLocked(category: category, from: start, to: end) {
             let existing = totals[record.key]
             totals[record.key] = (record.label, (existing?.seconds ?? 0) + record.seconds)
         }
@@ -430,10 +433,15 @@ public final class ActivityStore: @unchecked Sendable {
         from start: Date,
         to end: Date
     ) -> [ActivityRecord] {
+        lock.lock(); defer { lock.unlock() }
+        return recordsLocked(category: category, from: start, to: end)
+    }
+
+    private func recordsLocked(category: ActivityCategory, from start: Date, to end: Date) -> [ActivityRecord] {
         guard start < end else { return [] }
         // A foreground session can begin on an earlier day and span midnight
         // (or several days). Its file is keyed by its original start date.
-        return dayFiles(for: category)
+        return (dayFiles(for: category) ?? [])
             .filter { url in
                 guard let day = dayDate(fromFileName: url.deletingPathExtension().lastPathComponent) else { return false }
                 return day <= end
@@ -557,17 +565,24 @@ public final class ActivityStore: @unchecked Sendable {
     public func prune(settings: ActivitySettings? = nil) {
         lock.lock(); defer { lock.unlock() }
         let effective = settings ?? loadSettingsLocked()
+        if settings == nil {
+            let settingsURL = rootDirectory.appendingPathComponent(Self.settingsFileName)
+            // A failed policy read must not turn an unknown retention choice into 365 days.
+            guard readIssues[issueKey(settingsURL)] == nil else { return }
+        }
         let today = calendar.startOfDay(for: now())
         for category in ActivityCategory.allCases {
             let days = effective.effectiveRetentionDays(for: category)
             guard days > 0 else { continue }
             guard let cutoff = calendar.date(byAdding: .day, value: -days, to: today) else { continue }
-            for url in dayFiles(for: category) {
+            guard let files = dayFiles(for: category) else { continue }
+            for url in files {
                 guard let day = dayDate(fromFileName: url.deletingPathExtension().lastPathComponent),
                       day < cutoff else { continue }
                 do {
-                    try policy(for: url).checkDestination(url)
-                    removeItemLocked(at: url)
+                    if try validateExisting([ActivityRecord].self, at: url) {
+                        removeItemLocked(at: url)
+                    }
                 } catch { readIssues[issueKey(url)] = error.localizedDescription }
             }
         }
@@ -639,8 +654,20 @@ public final class ActivityStore: @unchecked Sendable {
         categoryDirectory(category).appendingPathComponent("\(day).json", isDirectory: false)
     }
 
-    private func dayFiles(for category: ActivityCategory) -> [URL] {
-        (try? fileManager.contentsOfDirectory(at: categoryDirectory(category), includingPropertiesForKeys: nil)) ?? []
+    private func dayFiles(for category: ActivityCategory) -> [URL]? {
+        let directory = categoryDirectory(category), key = issueKey(directory)
+        do {
+            let files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            readIssues.removeValue(forKey: key)
+            return files
+        } catch {
+            if isMissingFile(error) {
+                readIssues.removeValue(forKey: key)
+                return []
+            }
+            readIssues[key] = error.localizedDescription
+            return nil
+        }
     }
 
     // MARK: - IO
@@ -686,7 +713,7 @@ public final class ActivityStore: @unchecked Sendable {
             let result = try Self.makeDecoder().decode(type, from: payload)
             readIssues.removeValue(forKey: issueKey(url))
             // Wrap only after the compatible alpha payload was fully decoded.
-            if payload == data { _ = write(payload, to: url) }
+            if payload == data { _ = writeEncoded(payload, decodedAs: type, to: url) }
             return result
         } catch {
             if isMissingFile(error) { readIssues.removeValue(forKey: issueKey(url)) }
@@ -695,8 +722,28 @@ public final class ActivityStore: @unchecked Sendable {
         }
     }
 
+    /// Revalidate the current bytes, not a previous read or its cached failure.
+    /// Schema-valid JSON can still be undecodable for this Activity file's type.
     @discardableResult
-    private func write(_ data: Data, to url: URL) -> Bool {
+    private func validateExisting<T: Decodable>(_ type: T.Type, at url: URL) throws -> Bool {
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch {
+            if isMissingFile(error) { return false }
+            throw error
+        }
+        let payload = try policy(for: url).payload(from: data)
+        _ = try Self.makeDecoder().decode(type, from: payload)
+        return true
+    }
+
+    @discardableResult
+    private func write<T: Codable>(_ value: T, to url: URL) -> Bool {
+        writeEncoded(encode(value), decodedAs: T.self, to: url)
+    }
+
+    @discardableResult
+    private func writeEncoded<T: Decodable>(_ data: Data, decodedAs type: T.Type, to url: URL) -> Bool {
         guard !data.isEmpty else {
             writeIssues[issueKey(url)] = "Activity data could not be encoded. Saved data is preserved."
             return false
@@ -704,7 +751,7 @@ public final class ActivityStore: @unchecked Sendable {
         do {
             try VaultPrivateFile.createDirectory(at: url.deletingLastPathComponent(), fileManager: fileManager)
             let schema = policy(for: url)
-            try schema.checkDestination(url)
+            try validateExisting(type, at: url)
             try schema.wrap(data).write(to: url, options: .atomic)
             try? VaultPrivateFile.restrict(url, fileManager: fileManager)
             readIssues.removeValue(forKey: issueKey(url))

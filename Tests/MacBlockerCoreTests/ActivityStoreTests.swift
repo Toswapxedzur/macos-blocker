@@ -512,6 +512,150 @@ final class ActivityStoreTests: XCTestCase {
         XCTAssertNil(s.storageIssue, "An explicitly deleted refused file no longer blocks recovery")
     }
 
+    private func replacingPayload(at file: URL, with value: Any) throws -> Data {
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        document["value"] = value
+        return try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+    }
+
+    func testMalformedRecordMembersAreNeverReplacedByAnEmptyDay() throws {
+        let start = day("2026-10-13T09:00:00Z"), s = store(now: day("2026-10-13T12:00:00Z"))
+        for category in ActivityCategory.allCases {
+            XCTAssertTrue(s.record(record("kept", category, at: start, seconds: 10), settings: allEnabled()))
+            let file = root.appendingPathComponent(category.rawValue).appendingPathComponent("2026-10-13.json")
+            let healthy = try Data(contentsOf: file)
+            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: healthy) as? [String: Any])
+            var rows = try XCTUnwrap(document["value"] as? [[String: Any]])
+            rows[0]["seconds"] = "invalid but retained"
+            let malformed = try replacingPayload(at: file, with: rows)
+            try malformed.write(to: file)
+            let incoming = record("new", category, at: start.addingTimeInterval(20), seconds: 5)
+            XCTAssertFalse(s.record(incoming, settings: allEnabled()))
+            XCTAssertEqual(try Data(contentsOf: file), malformed)
+            XCTAssertNotNil(s.storageIssue)
+            try healthy.write(to: file)
+            XCTAssertTrue(s.record(incoming, settings: allEnabled()))
+            XCTAssertEqual(s.records(category: category, from: start, to: start.addingTimeInterval(60)).map(\.id), ["kept", "new"])
+            XCTAssertNil(s.storageIssue)
+        }
+    }
+
+    func testMalformedBrowserDayStaysPendingUntilRepairThenStoresExactlyOnce() throws {
+        let base = day("2026-10-13T09:00:00Z")
+        var wall = base
+        let s = ActivityStore(directory: root, now: { wall }, calendar: calendar)
+        let enabled = try XCTUnwrap(s.updateSettings { $0.setEnabled(true, for: .webVisit) })
+        let authorization = ActivityRecordAuthorization(epoch: enabled.epoch, revision: enabled.revision)
+        func entry(_ id: String, _ offset: Double) -> ActivityBrowserRecord {
+            .init(record: record(id, .webVisit, at: base.addingTimeInterval(offset), seconds: 2),
+                  authorization: authorization, observedEndedAtMs: base.addingTimeInterval(offset + 2).timeIntervalSince1970 * 1000)
+        }
+        wall = base.addingTimeInterval(30)
+        XCTAssertEqual(s.recordBrowser(entry("kept", 2)), .stored)
+        let file = root.appendingPathComponent("web-visit/2026-10-13.json")
+        let healthy = try Data(contentsOf: file)
+        let malformed = try replacingPayload(at: file, with: 0)
+        try malformed.write(to: file)
+        let incoming = entry("pending", 10)
+        XCTAssertEqual(s.recordBrowser(incoming), .pending)
+        XCTAssertEqual(s.recordBrowser(incoming), .pending)
+        XCTAssertEqual(try Data(contentsOf: file), malformed)
+        try healthy.write(to: file)
+        XCTAssertEqual(s.recordBrowser(incoming), .stored)
+        XCTAssertEqual(s.recordBrowser(incoming), .alreadyStored)
+        XCTAssertEqual(s.records(category: .webVisit, from: base, to: wall).map(\.id), ["kept", "pending"])
+        XCTAssertNil(s.storageIssue)
+    }
+
+    func testMetadataWritersPreserveDecoderRejectedEnvelopesAndLegacyBytes() throws {
+        let s = store(now: day("2026-10-13T12:00:00Z"))
+        func refusesAndRecovers(_ name: String, attempt: () -> Void) throws {
+            let file = root.appendingPathComponent(name), healthy = try Data(contentsOf: file)
+            for malformed in [try replacingPayload(at: file, with: 0), Data("0".utf8)] {
+                try malformed.write(to: file)
+                attempt()
+                XCTAssertEqual(try Data(contentsOf: file), malformed, name)
+                XCTAssertNotNil(s.storageIssue, name)
+                try healthy.write(to: file)
+                attempt()
+                XCTAssertNotEqual(try Data(contentsOf: file), healthy, "A repaired file must accept the same writer: \(name)")
+                XCTAssertNil(s.storageIssue, name)
+            }
+        }
+        XCTAssertNotNil(s.saveSettings(ActivitySettings()))
+        try refusesAndRecovers("settings.json") { _ = s.updateSettings { $0.setEnabled(true, for: .appUsage) } }
+        _ = s.saveGroup(ActivityGroup(id: "kept", name: "Kept", merge: false, members: []))
+        try refusesAndRecovers("groups.json") { _ = s.saveGroup(ActivityGroup(id: "new", name: "New", merge: false, members: [])) }
+        XCTAssertEqual(Set(s.groups().map(\.id)), ["kept", "new"])
+        s.mergeWebIcons(["kept.example": "data:image/png;base64,YQ=="])
+        try refusesAndRecovers("web-icons.json") { s.mergeWebIcons(["new.example": "data:image/png;base64,Yg=="]) }
+        _ = s.colorIndices(for: ["app|kept"])
+        try refusesAndRecovers("colors.json") { _ = s.colorIndices(for: ["app|new"]) }
+        XCTAssertEqual(s.colorIndices(for: ["app|kept", "app|new"]), ["app|kept": 0, "app|new": 1])
+        s.recordWatchedFacts([.init(videoKey: "youtube:kept", authorID: "creator", authorName: "Kept")])
+        try refusesAndRecovers("watched-facts.json") { s.recordWatchedFacts([.init(videoKey: "youtube:new", authorID: "other", authorName: "New")]) }
+        XCTAssertEqual(s.watchedFacts(for: ["youtube:kept", "youtube:new"]).count, 2)
+    }
+
+    func testUnreadableWatchedHistoryNeverPrunesHealthyFacts() throws {
+        let start = day("2026-10-13T09:00:00Z"), s = store(now: day("2026-10-13T12:00:00Z"))
+        XCTAssertTrue(s.record(record("kept", .contentWatched, at: start, seconds: 10, key: "youtube:kept"), settings: allEnabled()))
+        s.recordWatchedFacts([.init(videoKey: "youtube:kept", authorID: "creator", authorName: "Kept")])
+        let file = root.appendingPathComponent("content-watched/2026-10-13.json")
+        let healthy = try Data(contentsOf: file), malformed = try replacingPayload(at: file, with: 0)
+        let facts = root.appendingPathComponent("watched-facts.json"), before = try Data(contentsOf: facts)
+        try malformed.write(to: file)
+        s.prune(settings: allEnabled())
+        XCTAssertEqual(try Data(contentsOf: facts), before)
+        XCTAssertEqual(try Data(contentsOf: file), malformed)
+        XCTAssertNotNil(s.storageIssue)
+        try healthy.write(to: file)
+        s.prune(settings: allEnabled())
+        XCTAssertEqual(try Data(contentsOf: facts), before)
+        XCTAssertNil(s.storageIssue)
+    }
+
+    func testUnreadableWatchedDirectoryNeverPrunesHealthyFacts() throws {
+        guard geteuid() != 0 else { throw XCTSkip("Requires ordinary-user permission refusal") }
+        let start = day("2026-10-13T09:00:00Z"), s = store(now: day("2026-10-13T12:00:00Z"))
+        XCTAssertTrue(s.record(record("kept", .contentWatched, at: start, seconds: 10, key: "youtube:kept"), settings: allEnabled()))
+        s.recordWatchedFacts([.init(videoKey: "youtube:kept", authorID: "creator", authorName: "Kept")])
+        let folder = root.appendingPathComponent("content-watched"), facts = root.appendingPathComponent("watched-facts.json")
+        let before = try Data(contentsOf: facts)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        s.prune(settings: allEnabled())
+        XCTAssertEqual(try Data(contentsOf: facts), before)
+        XCTAssertNotNil(s.storageIssue)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        s.prune(settings: allEnabled())
+        XCTAssertEqual(try Data(contentsOf: facts), before)
+        XCTAssertNil(s.storageIssue)
+    }
+
+    func testAutomaticRetentionPreservesMalformedRecordsAndUnreadablePolicy() throws {
+        let s = store(now: day("2026-10-13T12:00:00Z")), old = day("2020-01-01T12:00:00Z")
+        var forever = allEnabled(); forever.retentionDays = 0
+        XCTAssertNotNil(s.saveSettings(forever))
+        XCTAssertTrue(s.record(record("kept", .appUsage, at: old, seconds: 10), settings: forever))
+        let file = root.appendingPathComponent("app-usage/2020-01-01.json"), healthy = try Data(contentsOf: file)
+        let settings = root.appendingPathComponent("settings.json"), healthySettings = try Data(contentsOf: settings)
+        try replacingPayload(at: settings, with: 0).write(to: settings)
+        s.prune()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(try? Data(contentsOf: file), healthy)
+        try healthySettings.write(to: settings)
+        _ = s.loadSettings()
+        try healthy.write(to: file)
+        let malformed = try replacingPayload(at: file, with: 0); try malformed.write(to: file)
+        s.prune(settings: allEnabled())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(try? Data(contentsOf: file), malformed)
+        s.delete(category: .appUsage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "Explicit user deletion remains the recovery route")
+        XCTAssertNil(s.storageIssue)
+    }
+
     func testCompatibleAlphaActivityMigratesOnceAndFutureSettingsStayUnchanged() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

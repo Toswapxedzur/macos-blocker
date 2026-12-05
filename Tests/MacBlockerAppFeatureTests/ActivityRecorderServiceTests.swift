@@ -66,4 +66,28 @@ final class ActivityRecorderServiceTests: XCTestCase {
         XCTAssertEqual(rows().map(\.seconds), [5, 3])
         XCTAssertEqual(rows().map(\.key), ["test.app", "other.app"])
     }
+
+    func testInitializationDoesNotApplyDefaultRetentionWhenSavedPolicyIsUnreadable() throws {
+        var forever = store.loadSettings()
+        forever.retentionDays = 0
+        forever.set(.init(enabled: true, retentionDays: 0), for: .appUsage)
+        XCTAssertNotNil(store.saveSettings(forever))
+        XCTAssertTrue(store.record(.init(id: "kept", category: .appUsage,
+                                        startedAt: Date(timeIntervalSince1970: 0), seconds: 10,
+                                        key: "test.app", label: "Kept"), settings: forever))
+        let file = directory.appendingPathComponent("app-usage/1970-01-01.json")
+        let original = try Data(contentsOf: file)
+        let settingsFile = directory.appendingPathComponent("settings.json")
+        let healthySettings = try Data(contentsOf: settingsFile)
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: healthySettings) as? [String: Any])
+        document["value"] = 0
+        try JSONSerialization.data(withJSONObject: document).write(to: settingsFile)
+        _ = ActivityRecorderService(store: store, maxStepSeconds: 60)
+        XCTAssertEqual(try? Data(contentsOf: file), original)
+        XCTAssertNotNil(store.storageIssue)
+        try healthySettings.write(to: settingsFile)
+        _ = ActivityRecorderService(store: store, maxStepSeconds: 60)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertNil(store.storageIssue)
+    }
 }
