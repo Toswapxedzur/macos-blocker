@@ -44,8 +44,8 @@ public actor RuleAIConversations {
     }
     nonisolated private func read(_ member: String, _ name: String) throws -> Document? {
         let file = url(member, name)
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        let document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: file))
+        guard let data = try optionalData(at: file) else { return nil }
+        let document = try JSONDecoder().decode(Document.self, from: data)
         guard document.version == 1, document.name == name else { throw RuleAIError.conversationStorage }
         return document
     }
@@ -71,34 +71,55 @@ public actor RuleAIConversations {
         let document = try read("", name) ?? Document(name: name, messages: [])
         return (document, document.preservedNames ?? [])
     }
+    nonisolated private func optionalData(at file: URL) throws -> Data? {
+        do { return try Data(contentsOf: file) }
+        catch {
+            let error = error as NSError
+            // Only a confirmed absent file is optional. Access failures must
+            // not look like an empty/default store.
+            let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError
+            if error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) { return nil }
+            if underlying?.domain == NSPOSIXErrorDomain && underlying?.code == Int(ENOENT) { return nil }
+            if underlying == nil && error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { return nil }
+            throw error
+        }
+    }
     nonisolated private func limitMB() throws -> Int {
-        let target = root.appendingPathComponent("settings.json")
-        guard FileManager.default.fileExists(atPath: target.path) else { return 1024 }
-        let value = try JSONDecoder().decode(Int.self, from: Data(contentsOf: target))
+        guard let data = try optionalData(at: root.appendingPathComponent("settings.json")) else { return 1024 }
+        let value = try JSONDecoder().decode(Int.self, from: data)
         guard value > 0 && value <= 1_000_000 else { throw RuleAIError.conversationStorage }
         return value
     }
-    nonisolated private func trim(protecting name: String? = nil) throws {
-        guard FileManager.default.fileExists(atPath: root.path) else { return }
-        let limit = Int64(try limitMB()) * 1_048_576
+    nonisolated private func evictionPlan(limitMB: Int, protecting name: String? = nil) throws -> [URL] {
+        guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+        let limit = Int64(limitMB) * 1_048_576
         var entries: [(URL, Date, Int64)] = []
         for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             where file.pathExtension == "json" && file.lastPathComponent != "settings.json" {
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { throw RuleAIError.conversationStorage }
+            let document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: file))
+            guard document.version == 1, file.lastPathComponent == digest(document.name) + ".json" else { throw RuleAIError.conversationStorage }
             let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
             entries.append((file, attributes[.modificationDate] as? Date ?? .distantPast,
                             (attributes[.size] as? NSNumber)?.int64Value ?? 0))
         }
         var used = entries.reduce(Int64(0)) { $0 + $1.2 }
         if let name, let current = entries.first(where: { $0.0 == url("", name) }), current.2 > limit { throw RuleAIError.conversationStorage }
+        var removals: [URL] = []
         for entry in entries.sorted(by: { ($0.1, $0.0.path) < ($1.1, $1.0.path) }) where used > limit {
             if let name, entry.0 == url("", name) { continue }
-            try FileManager.default.removeItem(at: entry.0)
-            used -= entry.2
+            removals.append(entry.0); used -= entry.2
         }
-        if used > limit { throw RuleAIError.conversationStorage }
+        guard used <= limit else { throw RuleAIError.conversationStorage }
+        return removals
+    }
+    nonisolated private func trim(protecting name: String? = nil) throws {
+        for file in try evictionPlan(limitMB: limitMB(), protecting: name) { try FileManager.default.removeItem(at: file) }
     }
     // Import transcripts written by the earlier private per-member build.
     nonisolated private func migrate() throws {
+        _ = try limitMB()
         guard FileManager.default.fileExists(atPath: root.path) else { return }
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
@@ -184,30 +205,32 @@ public actor RuleAIConversations {
             if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
         } catch { throw RuleAIError.conversationStorage }
     }
-    func setting(action: String, mb: Int? = nil) throws -> Int {
-        Self.ioLock.lock(); defer { Self.ioLock.unlock() }
-        do {
-            try migrate()
-            if action == "set" {
-                guard let mb, mb > 0 && mb <= 1_000_000 else { throw RuleAIError.conversationStorage }
-                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                try JSONEncoder().encode(mb).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
-                try trim()
-            }
-            return try limitMB()
-        } catch { throw RuleAIError.conversationStorage }
-    }
-    nonisolated public static func settingSync(action: String, mb: Int?) throws -> Int {
-        ioLock.lock(); defer { ioLock.unlock() }
-        let store = RuleAIConversations(root: defaultRoot)
-        try store.migrate()
+    nonisolated private func settingLocked(action: String, mb: Int?) throws -> Int {
+        _ = try limitMB() // Refuse invalid existing bytes before migration or replacement.
+        try migrate()
         if action == "set" {
             guard let mb, mb > 0 && mb <= 1_000_000 else { throw RuleAIError.conversationStorage }
-            try FileManager.default.createDirectory(at: defaultRoot, withIntermediateDirectories: true)
-            try JSONEncoder().encode(mb).write(to: defaultRoot.appendingPathComponent("settings.json"), options: .atomic)
-            try store.trim()
+            // Validate every eviction candidate before changing the limit or
+            // deleting anything; unsupported transcripts remain recoverable.
+            let removals = try evictionPlan(limitMB: mb)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try JSONEncoder().encode(mb).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
+            for file in removals { try FileManager.default.removeItem(at: file) }
         }
-        return try store.limitMB()
+        return try limitMB()
+    }
+    func setting(action: String, mb: Int? = nil) throws -> Int {
+        Self.ioLock.lock(); defer { Self.ioLock.unlock() }
+        do { return try settingLocked(action: action, mb: mb) }
+        catch { throw RuleAIError.conversationStorage }
+    }
+    nonisolated public static func settingSync(action: String, mb: Int?) throws -> Int {
+        try settingSync(action: action, mb: mb, root: defaultRoot)
+    }
+    nonisolated static func settingSync(action: String, mb: Int?, root: URL) throws -> Int {
+        ioLock.lock(); defer { ioLock.unlock() }
+        do { return try RuleAIConversations(root: root).settingLocked(action: action, mb: mb) }
+        catch { throw RuleAIError.conversationStorage }
     }
     nonisolated static func copyAllBeforeUnlink(members: [String], root: URL = defaultRoot) throws {
         ioLock.lock(); defer { ioLock.unlock() }

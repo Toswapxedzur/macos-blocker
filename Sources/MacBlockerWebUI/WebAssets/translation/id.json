@@ -1385,5 +1385,6 @@
   "native.log.errorNotReady": "Log belum siap. Coba lagi setelah Vault selesai dimuat.",
   "native.log.errorRead": "Log tersimpan tidak dapat dibaca.",
   "native.log.errorClear": "Log tersimpan tidak dapat dihapus.",
-  "activity.storageUnavailable": "Data aktivitas tidak dapat dibaca atau disimpan. File yang ada tetap dipertahankan. Pulihkan akses atau cadangan, atau gunakan versi Vault yang kompatibel, lalu coba lagi."
+  "activity.storageUnavailable": "Data aktivitas tidak dapat dibaca atau disimpan. File yang ada tetap dipertahankan. Pulihkan akses atau cadangan, atau gunakan versi Vault yang kompatibel, lalu coba lagi.",
+  "settings.conversationStorageUnavailable": "Tidak dapat membaca atau menyimpan batas penyimpanan percakapan. Periksa file yang tersimpan lalu coba lagi."
 }

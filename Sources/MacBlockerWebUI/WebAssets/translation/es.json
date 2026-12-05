@@ -1385,5 +1385,6 @@
   "native.log.errorNotReady": "El registro aún no está listo. Vuelve a intentarlo cuando Vault termine de cargarse.",
   "native.log.errorRead": "No se pudo leer el registro guardado.",
   "native.log.errorClear": "No se pudo borrar el registro guardado.",
-  "activity.storageUnavailable": "No se pudieron leer o guardar los datos de actividad. Se conservaron los archivos existentes. Restablece el acceso o una copia de seguridad, o usa una versión compatible de Vault y vuelve a intentarlo."
+  "activity.storageUnavailable": "No se pudieron leer o guardar los datos de actividad. Se conservaron los archivos existentes. Restablece el acceso o una copia de seguridad, o usa una versión compatible de Vault y vuelve a intentarlo.",
+  "settings.conversationStorageUnavailable": "No se pudo leer ni guardar el límite de almacenamiento de conversaciones. Revisa los archivos guardados e inténtalo de nuevo."
 }

@@ -140,16 +140,53 @@
     + '<p class="small-copy">Shared by all rules. When full, Vault removes the least recently used conversations.</p>';
   settingsModal.querySelector(".settings-col").appendChild(conversationSection);
   const conversationLimit = conversationSection.querySelector("#vaultConversationLimit");
+  const conversationError = document.createElement("p");
+  conversationError.id = "vaultConversationLimitError";
+  conversationError.className = "small-copy conversation-storage-error";
+  conversationError.setAttribute("role", "alert");
+  conversationError.dataset.i18n = "settings.conversationStorageUnavailable";
+  conversationError.hidden = true;
+  conversationSection.appendChild(conversationError);
+  let conversationWriteFailed = false, conversationReadFailed = false;
+  let conversationRevision = 0, conversationWriteRevision = 0;
+  const validConversationLimit = result => result?.ok === true && Number.isSafeInteger(result.limitMB)
+    && result.limitMB > 0 && result.limitMB <= 1000000;
+  function showConversationFailure(failed) {
+    const key = "settings.conversationStorageUnavailable", translated = t(key);
+    const message = translated && translated !== key ? translated
+      : "Could not read or save the conversation storage limit. Check your saved files and try again.";
+    if (conversationError.textContent !== message) conversationError.textContent = message;
+    if (conversationError.hidden === failed) conversationError.hidden = !failed;
+    conversationLimit.setAttribute("aria-invalid", String(failed));
+    if (failed) conversationLimit.setAttribute("aria-describedby", conversationError.id);
+    else conversationLimit.removeAttribute("aria-describedby");
+  }
   async function refreshConversationLimit() {
-    const result = await window.__cbConversationSettings("status");
-    if (result.ok) conversationLimit.value = result.limitMB;
+    const revision = ++conversationRevision;
+    let result;
+    try { result = await window.__cbConversationSettings("status"); } catch (_) {}
+    if (revision !== conversationRevision) return;
+    conversationReadFailed = !validConversationLimit(result);
+    if (!conversationReadFailed) conversationLimit.value = result.limitMB;
+    else conversationLimit.value = "";
+    showConversationFailure(conversationReadFailed || conversationWriteFailed);
   }
   conversationLimit.addEventListener("change", async () => {
     const value = Number(conversationLimit.value);
-    if (Number.isSafeInteger(value) && value > 0 && value <= 1000000) {
-      const result = await window.__cbConversationSettings("set", value);
-      if (!result.ok) await refreshConversationLimit();
-    } else await refreshConversationLimit();
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 1000000) {
+      await refreshConversationLimit(); return;
+    }
+    const revision = ++conversationRevision, writeRevision = ++conversationWriteRevision;
+    let result;
+    try { result = await window.__cbConversationSettings("set", value); } catch (_) {}
+    if (writeRevision !== conversationWriteRevision) return;
+    // Opening Settings starts a new read, but cannot acknowledge a pending save.
+    conversationWriteFailed = !validConversationLimit(result);
+    if (revision !== conversationRevision) {
+      showConversationFailure(conversationReadFailed || conversationWriteFailed); return;
+    }
+    if (conversationWriteFailed) await refreshConversationLimit();
+    else { conversationReadFailed = false; conversationLimit.value = result.limitMB; showConversationFailure(false); }
   });
   const autoUpdates = updatesSection.querySelector("#vaultAutoUpdates");
   const checkUpdates = updatesSection.querySelector("#vaultCheckUpdates");

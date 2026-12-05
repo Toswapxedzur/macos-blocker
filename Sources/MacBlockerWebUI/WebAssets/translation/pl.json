@@ -1385,5 +1385,6 @@
   "native.log.errorNotReady": "Dziennik nie jest jeszcze gotowy. Spróbuj ponownie po zakończeniu ładowania Vault.",
   "native.log.errorRead": "Nie udało się odczytać zapisanego dziennika.",
   "native.log.errorClear": "Nie udało się wyczyścić zapisanego dziennika.",
-  "activity.storageUnavailable": "Nie można odczytać ani zapisać danych aktywności. Istniejące pliki zostały zachowane. Przywróć dostęp lub kopię zapasową albo użyj zgodnej wersji Vault i spróbuj ponownie."
+  "activity.storageUnavailable": "Nie można odczytać ani zapisać danych aktywności. Istniejące pliki zostały zachowane. Przywróć dostęp lub kopię zapasową albo użyj zgodnej wersji Vault i spróbuj ponownie.",
+  "settings.conversationStorageUnavailable": "Nie można odczytać ani zapisać limitu miejsca na rozmowy. Sprawdź zapisane pliki i spróbuj ponownie."
 }

@@ -23,3 +23,12 @@ Run on mini1 from the repository root:
 `activity-browser-accounting.js` verifies full Safari/Chrome durations beside websites, unique elapsed/group time, pie exclusion before merging, and thin browser bands in daily ordered/totals graphs. Run on owner-selected mini2 using the Activity fixture and `runBrowserAccountingTests()`.
 
 `activity-recording-history.js` verifies saved Usage and Content stay visible while recording is off, independent ranges and filters, Other pages, unchanged explicit recording controls, and genuinely empty OFF placeholders. Run on owner-selected Mini2 with `UI_TEST_PAGE=/classifier/Tests/WebUI/activity.html UI_READY_EXPRESSION='typeof runActivityTests === "function"' UI_TEST_SCRIPT=Tests/WebUI/activity-recording-history.js UI_TEST_EXPRESSION='runRecordingHistoryTests()'` through the same fixture runner.
+
+`conversation-storage-failure.js` uses the actual desktop shared Settings page.
+It covers unreadable limits, sticky failed-save feedback across reopen, successful
+retry, stale responses, healthy accessibility descriptions and all20 catalogs.
+On Mini2 run through the existing-main runner with
+`UI_TEST_PAGE=/Sources/MacBlockerWebUI/WebAssets/popup.html`,
+`UI_READY_EXPRESSION='typeof VaultSettings === "object" && !!document.getElementById("vaultConversationLimit")'`,
+`UI_TEST_SCRIPT=Tests/WebUI/conversation-storage-failure.js` and
+`UI_TEST_EXPRESSION='runConversationStorageFailureTests()'`.

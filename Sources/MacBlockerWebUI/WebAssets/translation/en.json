@@ -1385,5 +1385,6 @@
   "native.log.errorNotReady": "The log is not ready. Try again after Vault finishes loading.",
   "native.log.errorRead": "Could not read the saved log.",
   "native.log.errorClear": "Could not clear the saved log.",
-  "activity.storageUnavailable": "Activity data could not be read or saved. Existing files were preserved. Restore access or a backup, or use a compatible Vault version, then try again."
+  "activity.storageUnavailable": "Activity data could not be read or saved. Existing files were preserved. Restore access or a backup, or use a compatible Vault version, then try again.",
+  "settings.conversationStorageUnavailable": "Could not read or save the conversation storage limit. Check your saved files and try again."
 }

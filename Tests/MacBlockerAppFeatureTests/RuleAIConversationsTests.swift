@@ -4,6 +4,65 @@ import CryptoKit
 @testable import MacBlockerAppFeature
 
 final class RuleAIConversationsTests: XCTestCase {
+    func testInvalidConversationLimitRefusesSetWithoutReplacingBytes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RuleAIConversations(root: directory)
+        try await store.append(members: ["mac:fixture"], name: "preserve", model: "fixture", user: "問題", assistant: "Saved answer")
+        let target = directory.appendingPathComponent("settings.json")
+        let transcript = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first!
+        let originalTranscript = try Data(contentsOf: transcript)
+        for invalid in ["0", "1000001", "{}", "{"] {
+            let original = Data(invalid.utf8)
+            try original.write(to: target, options: .atomic)
+            do {
+                _ = try await store.setting(action: "set", mb: 1)
+                XCTFail("Invalid saved limit must refuse a replacement: \(invalid)")
+            } catch {}
+            XCTAssertThrowsError(try RuleAIConversations.settingSync(action: "set", mb: 1, root: directory))
+            do {
+                _ = try await store.prepare(members: ["mac:fixture"], name: "preserve")
+                XCTFail("Invalid saved limit must refuse preparation")
+            } catch {}
+            XCTAssertEqual(try Data(contentsOf: target), original)
+            XCTAssertEqual(try Data(contentsOf: transcript), originalTranscript)
+        }
+    }
+
+    func testRetentionPreservesUnsupportedTranscriptsBeforeChangingLimit() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RuleAIConversations(root: directory)
+        try await store.append(members: ["mac:fixture"], name: "first", model: "fixture", user: "First", assistant: String(repeating: "x", count: 600_000))
+        try await store.append(members: ["mac:fixture"], name: "second", model: "fixture", user: "Second", assistant: String(repeating: "y", count: 600_000))
+        let settings = directory.appendingPathComponent("settings.json")
+        try Data("1024".utf8).write(to: settings)
+        let invalid = directory.appendingPathComponent(String(repeating: "a", count: 64) + ".json")
+        for payload in ["{", "{\"version\":999,\"name\":\"future\",\"messages\":[]}"] {
+            try Data(payload.utf8).write(to: invalid)
+            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            let before = try Dictionary(uniqueKeysWithValues: files.map { ($0, try Data(contentsOf: $0)) })
+            XCTAssertThrowsError(try RuleAIConversations.settingSync(action: "set", mb: 1, root: directory))
+            for (file, bytes) in before { XCTAssertEqual(try Data(contentsOf: file), bytes) }
+        }
+    }
+
+    func testUnreadableLimitDoesNotBecomeAnAbsentDefault() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let settings = directory.appendingPathComponent("settings.json")
+        try Data("1024".utf8).write(to: settings)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: directory.path)
+        XCTAssertThrowsError(try RuleAIConversations.settingSync(action: "status", mb: nil, root: directory))
+        XCTAssertThrowsError(try RuleAIConversations.settingSync(action: "set", mb: 1, root: directory))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        XCTAssertEqual(try Data(contentsOf: settings), Data("1024".utf8))
+    }
+
     func testGlobalHistoryEvictionAndDeletion() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

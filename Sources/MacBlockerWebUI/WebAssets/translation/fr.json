@@ -1385,5 +1385,6 @@
   "native.log.errorNotReady": "Le journal n’est pas prêt. Réessayez une fois le chargement de Vault terminé.",
   "native.log.errorRead": "Impossible de lire le journal enregistré.",
   "native.log.errorClear": "Impossible d’effacer le journal enregistré.",
-  "activity.storageUnavailable": "Impossible de lire ou d’enregistrer les données d’activité. Les fichiers existants ont été conservés. Rétablissez l’accès ou une sauvegarde, ou utilisez une version compatible de Vault, puis réessayez."
+  "activity.storageUnavailable": "Impossible de lire ou d’enregistrer les données d’activité. Les fichiers existants ont été conservés. Rétablissez l’accès ou une sauvegarde, ou utilisez une version compatible de Vault, puis réessayez.",
+  "settings.conversationStorageUnavailable": "Impossible de lire ou d’enregistrer la limite de stockage des conversations. Vérifiez les fichiers enregistrés et réessayez."
 }

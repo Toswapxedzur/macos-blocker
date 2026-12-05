@@ -37,3 +37,7 @@ body[data-scene="activity"] > main.popup {
   #settingsModal .settings-cols { grid-template-columns: minmax(0, 1fr); }
   #settingsModal .ai-connections-col { grid-column: auto; }
 }
+
+/* Storage failures stay beside the affected setting in the shared dialog. */
+.conversation-storage-error { color: var(--vui-danger); }
+.conversation-storage-error[hidden] { display: none; }

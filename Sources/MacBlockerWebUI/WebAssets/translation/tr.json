@@ -1385,5 +1385,6 @@
   "native.log.errorNotReady": "Günlük henüz hazır değil. Vault yüklemeyi tamamladıktan sonra yeniden deneyin.",
   "native.log.errorRead": "Kaydedilmiş günlük okunamadı.",
   "native.log.errorClear": "Kaydedilmiş günlük temizlenemedi.",
-  "activity.storageUnavailable": "Etkinlik verileri okunamadı veya kaydedilemedi. Mevcut dosyalar korundu. Erişimi ya da bir yedeği geri yükleyin veya uyumlu bir Vault sürümü kullanıp yeniden deneyin."
+  "activity.storageUnavailable": "Etkinlik verileri okunamadı veya kaydedilemedi. Mevcut dosyalar korundu. Erişimi ya da bir yedeği geri yükleyin veya uyumlu bir Vault sürümü kullanıp yeniden deneyin.",
+  "settings.conversationStorageUnavailable": "Konuşma depolama sınırı okunamadı veya kaydedilemedi. Kaydedilmiş dosyalarınızı kontrol edip yeniden deneyin."
 }
