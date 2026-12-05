@@ -225,17 +225,7 @@ public enum LocalBackupOwnerCodeStore {
         try VaultPrivateFile.protectedData(verifier).write(to: url, options: .atomic)
         try VaultPrivateFile.restrict(url)
         #else
-        let identity: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service(environment: .current),
-            kSecAttrAccount: account,
-        ]
-        SecItemDelete(identity as CFDictionary)
-        var insert = identity
-        insert[kSecValueData] = verifier
-        insert[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(insert as CFDictionary, nil)
-        guard status == errSecSuccess else { throw LocalBackupError.keychain(status) }
+        try saveVerifier(verifier, identity: identity(environment: .current))
         #endif
     }
 
@@ -252,6 +242,25 @@ public enum LocalBackupOwnerCodeStore {
     }
 
     #if canImport(Security)
+    /// Update in place so an authentication or write failure cannot remove the
+    /// existing verifier or its access controls. Only a confirmed missing item
+    /// permits creation; a concurrent creator's duplicate is left untouched.
+    static func saveVerifier(
+        _ verifier: Data,
+        identity: [CFString: Any],
+        update: (CFDictionary, CFDictionary) -> OSStatus = { SecItemUpdate($0, $1) },
+        add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
+    ) throws {
+        let status = update(identity as CFDictionary, [kSecValueData: verifier] as CFDictionary)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw LocalBackupError.keychain(status) }
+        var insert = identity
+        insert[kSecValueData] = verifier
+        insert[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let addStatus = add(insert as CFDictionary)
+        guard addStatus == errSecSuccess else { throw LocalBackupError.keychain(addStatus) }
+    }
+
     private static func identity(environment: VaultRuntimeEnvironment) -> [CFString: Any] {
         [
             kSecClass: kSecClassGenericPassword,
