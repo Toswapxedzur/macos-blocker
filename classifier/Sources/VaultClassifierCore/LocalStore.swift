@@ -126,6 +126,7 @@ public final class LocalStateFile: @unchecked Sendable {
         Self.ioQueue.sync {}
         guard let storedData = try Self.optionalData(at: url) else { return defaultState }
         var state = try JSONDecoder().decode(LocalClassifierState.self, from: storedData)
+        let paths = try Self.collectionPaths(for: state)
         try DormantKnowledgeArchive.preserve(from: storedData, beside: url)
         let directory = collectedDirectory
         let manager = FileManager.default
@@ -133,22 +134,24 @@ public final class LocalStateFile: @unchecked Sendable {
         // day file yet: the first save then writes every day.
         let savedInside = state.workspaceCatalog.datasets.contains { !$0.collectedEntries.isEmpty }
         for index in state.workspaceCatalog.datasets.indices {
-            let datasetDirectory = directory.appendingPathComponent(Self.pathComponent(state.workspaceCatalog.datasets[index].id), isDirectory: true)
+            let datasetDirectory = directory.appendingPathComponent(paths[index].dataset, isDirectory: true)
             // Entries still inside the state (saved before the split) stay; the
             // next save moves them out.
             var known = Set(state.workspaceCatalog.datasets[index].collectedEntries.map(\.id))
             for platform in try Self.optionalContents(of: datasetDirectory) where platform.lastPathComponent != ".DS_Store" {
                 for day in try manager.contentsOfDirectory(at: platform, includingPropertiesForKeys: nil) where day.pathExtension == "json" {
                     let data = try Data(contentsOf: day)
-                    let payload = try StorageSchemaPolicy(format: "classifier.collected").payload(from: data)
-                    let entries = try JSONDecoder().decode([CollectedPlatformEntry].self, from: payload)
+                    let entries = try Self.collectedEntries(from: data)
                     for entry in entries where known.insert(entry.id).inserted {
                         state.workspaceCatalog.datasets[index].collectedEntries.append(entry)
                     }
                 }
             }
         }
-        let days = savedInside ? [:] : Self.collectedDays(of: state)
+        // Validate entries read from day files too, even during an inline-state
+        // import whose cache must remain empty until those entries are written.
+        let collected = try Self.collectedDays(of: state)
+        let days = savedInside ? [:] : collected
         Self.lock.lock()
         Self.writtenDays[url.path] = days
         Self.lock.unlock()
@@ -202,17 +205,35 @@ public final class LocalStateFile: @unchecked Sendable {
 
     private static func validateCollectedDestination(_ url: URL) throws {
         guard let data = try optionalData(at: url) else { return }
+        _ = try collectedEntries(from: data)
+    }
+
+    private static func collectedEntries(from data: Data) throws -> [CollectedPlatformEntry] {
         let payload = try StorageSchemaPolicy(format: "classifier.collected").payload(from: data)
-        _ = try JSONDecoder().decode([CollectedPlatformEntry].self, from: payload)
+        let entries = try JSONDecoder().decode([CollectedPlatformEntry].self, from: payload)
+        _ = try platformPaths(for: entries)
+        return entries
     }
 
     private static func writePlan(for state: LocalClassifierState, url: URL) throws
         -> (days: [String: [CollectedPlatformEntry]], previous: [String: [CollectedPlatformEntry]]) {
         try validateStateDestination(url)
-        let days = collectedDays(of: state)
+        let days = try collectedDays(of: state)
         lock.lock()
         let previous = writtenDays[url.path] ?? [:]
         lock.unlock()
+        // A case-only rename can write through the old file's alias and then
+        // delete that same file as a retired path. Refuse before any write.
+        let removed = previous.keys.filter { days[$0] == nil }
+        if !removed.isEmpty {
+            let added = days.keys.filter { previous[$0] == nil }
+            if !added.isEmpty {
+                let retiredNames = Set(removed.map(collectionPathKey))
+                guard added.allSatisfy({ !retiredNames.contains(collectionPathKey($0)) }) else {
+                    throw StorageSchemaError.unsupported("ambiguous Classifier collection path transition")
+                }
+            }
+        }
         let directory = collectedDirectory(for: url)
         // Check all replacements/removals before the first write; a schema
         // header alone does not establish that a payload is safe to replace.
@@ -225,7 +246,8 @@ public final class LocalStateFile: @unchecked Sendable {
 
     private static func validateStateDestination(_ url: URL) throws {
         if let data = try optionalData(at: url) {
-            _ = try JSONDecoder().decode(LocalClassifierState.self, from: data)
+            let state = try JSONDecoder().decode(LocalClassifierState.self, from: data)
+            _ = try collectionPaths(for: state)
         }
     }
 
@@ -288,7 +310,8 @@ public final class LocalStateFile: @unchecked Sendable {
     }
 
     /// Collected entries grouped by their day file ("<dataset>/<platform>/<day>.json").
-    static func collectedDays(of state: LocalClassifierState) -> [String: [CollectedPlatformEntry]] {
+    static func collectedDays(of state: LocalClassifierState) throws -> [String: [CollectedPlatformEntry]] {
+        let paths = try collectionPaths(for: state)
         var days: [String: [CollectedPlatformEntry]] = [:]
         var dayNames: [Int64: String] = [:]
         let formatter = DateFormatter()
@@ -296,8 +319,8 @@ public final class LocalStateFile: @unchecked Sendable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyy-MM-dd"
-        for dataset in state.workspaceCatalog.datasets {
-            let datasetPart = pathComponent(dataset.id)
+        for (index, dataset) in state.workspaceCatalog.datasets.enumerated() {
+            let datasetPart = paths[index].dataset
             for entry in dataset.collectedEntries {
                 let dayNumber = entry.firstObservedAtMilliseconds / 86_400_000
                 let dayName = dayNames[dayNumber] ?? {
@@ -305,10 +328,55 @@ public final class LocalStateFile: @unchecked Sendable {
                     dayNames[dayNumber] = name
                     return name
                 }()
-                days["\(datasetPart)/\(pathComponent(entry.platformID))/\(dayName).json", default: []].append(entry)
+                guard let platformPart = paths[index].platforms[entry.platformID] else {
+                    throw StorageSchemaError.unsupported("invalid Classifier collection path")
+                }
+                days["\(datasetPart)/\(platformPart)/\(dayName).json", default: []].append(entry)
             }
         }
         return days
+    }
+
+    /// Preserve established names, but refuse identifiers that collapse path
+    /// levels or share a directory on default case-insensitive filesystems.
+    /// Validate each distinct platform once, rather than folding every entry.
+    private static func collectionPaths(for state: LocalClassifierState) throws
+        -> [(dataset: String, platforms: [String: String])] {
+        var datasetNames = Set<String>()
+        return try state.workspaceCatalog.datasets.map { dataset in
+            let part = try checkedPathComponent(dataset.id)
+            guard datasetNames.insert(collectionPathKey(part)).inserted else {
+                throw StorageSchemaError.unsupported("ambiguous Classifier dataset paths")
+            }
+            return (part, try platformPaths(for: dataset.collectedEntries))
+        }
+    }
+
+    private static func platformPaths(for entries: [CollectedPlatformEntry]) throws -> [String: String] {
+        var platforms: [String: String] = [:]
+        var names = Set<String>()
+        for entry in entries where platforms[entry.platformID] == nil {
+            let part = try checkedPathComponent(entry.platformID)
+            let key = collectionPathKey(part)
+            guard key != ".ds_store", names.insert(key).inserted else {
+                throw StorageSchemaError.unsupported("ambiguous or reserved Classifier platform paths")
+            }
+            platforms[entry.platformID] = part
+        }
+        return platforms
+    }
+
+    private static func checkedPathComponent(_ value: String) throws -> String {
+        let part = pathComponent(value)
+        guard !part.isEmpty, part != ".", part != ".." else {
+            throw StorageSchemaError.unsupported("invalid Classifier collection path")
+        }
+        return part
+    }
+
+    private static func collectionPathKey(_ component: String) -> String {
+        component.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .precomposedStringWithCanonicalMapping
     }
 
     static func pathComponent(_ value: String) -> String {
