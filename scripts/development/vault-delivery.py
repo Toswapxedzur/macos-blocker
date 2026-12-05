@@ -6,17 +6,19 @@ import hashlib
 import inspect
 import json
 import os
+import platform
 import re
 from pathlib import Path
 import shlex
 import subprocess
+import socket
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BRANCH = "integration/local-delivery"
 APPROVED_REMOTE_URL = "git@github.com:Toswapxedzur/macos-blocker.git"
-APPROVED_CHECKOUT = Path("/Users/fengyue.john.zhu/Desktop/agentic/worktrees/vault-delivery/macosBlocker")
+APPROVED_CHECKOUT = Path.home() / "Desktop/agentic/worktrees/vault-delivery/macosBlocker"
 SUPPORTED_RECONCILIATIONS = {
     ("dc6548d967596df22b3bf6b451ec471ad7093935", "9de26f1db20fe319b7a85dfef1fc44f29afc3bd9"):
         {"tree": "12a36a90a0871e402369bb279ec908045b11d5f9",
@@ -438,11 +440,24 @@ def integrate(common, source):
 def remote_command(host, account, script):
     if host not in ("mini", "mini2"):
         raise RuntimeError("Verification host must be mini (Mini1) or mini2 (Mini2).")
+    if host == "mini2" and account not in (None, "john.zhu.alt1"):
+        raise RuntimeError("Mini2 verification requires the existing main account.")
     if account is not None:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", account) or account == "root":
             raise RuntimeError("Selected account must be a nonroot test-host account name.")
         script = shlex.join(["/usr/bin/sudo", "-n", "-H", "-u", account, "/bin/sh", "-c", script])
     return ["ssh", host, script]
+
+
+def local_command(host, account, script):
+    # The SSH-backed Mini2 chat already executes on the selected machine. Do
+    # not require another SSH login or silently run a declared Mini test locally
+    # on the laptop. This is the owner's existing main account, never sudo.
+    if (host != "mini2" or Path.home() != Path("/Users/john.zhu.alt1") or os.getuid() != 503
+            or socket.gethostname().split(".")[0] != "Johns-Mac-mini" or platform.machine() != "arm64"
+            or account not in (None, "john.zhu.alt1")):
+        raise RuntimeError("Local verification requires the registered Mini2 main account/host.")
+    return ["/bin/sh", "-c", script]
 
 
 def guarded_remote_script(guard, operation):
@@ -466,18 +481,22 @@ def validate_export_target(home, uid):
             raise RuntimeError("Verification export target contains Git metadata; no operation performed: " + str(target))
 
 
-def remote_preflight_script(account, runtime_prefix, node_executable, playwright_module, browser_executable, expected=None):
-    options = {"account": account, "runtimePrefix": runtime_prefix, "node": node_executable,
+def remote_preflight_script(account, runtime_prefix, node_executable, playwright_module, browser_executable, expected=None, host="mini"):
+    options = {"host": host, "account": account, "runtimePrefix": runtime_prefix, "node": node_executable,
                "playwrightModule": playwright_module, "browser": browser_executable, "expected": expected}
     # Run this before the archive and again in the same shell as every operation.
     # sudo -H supplies the selected HOME; never substitute the SSH user's HOME.
-    code = "import json, os, pwd, sys\n" + inspect.getsource(validate_export_target) + """
+    code = "import json, os, platform, pwd, socket, sys\n" + inspect.getsource(validate_export_target) + """
 options = json.loads(sys.argv[1])
 user = pwd.getpwuid(os.getuid())
 requested = pwd.getpwnam(options['account']) if options['account'] else user
 home = os.environ.get('HOME')
 if user.pw_uid == 0 or user.pw_name != requested.pw_name or user.pw_uid != requested.pw_uid or home != requested.pw_dir:
     raise SystemExit('Verification account/UID/HOME mismatch; no operation performed.')
+if options['host'] == 'mini2' and (user.pw_name != 'john.zhu.alt1' or user.pw_uid != 503
+        or home != '/Users/john.zhu.alt1' or socket.gethostname().split('.')[0] != 'Johns-Mac-mini'
+        or platform.machine() != 'arm64'):
+    raise SystemExit('Mini2 verification requires the registered main account/host; no operation performed.')
 validate_export_target(home, user.pw_uid)
 tools = {
     'node': options['node'] or home + '/.local/node/bin/node',
@@ -506,18 +525,23 @@ def export_archive(sha):
 
 
 def verify(common, host="mini2", runtime_prefix=None, account=None, node_executable=None,
-           playwright_module=None, browser_executable=None, jobs=None):
+           playwright_module=None, browser_executable=None, jobs=None, local=False):
     if host not in ("mini", "mini2"):
         raise RuntimeError("Verification host must be mini (Mini1) or mini2 (Mini2).")
     if jobs is not None and (type(jobs) is not int or jobs < 1):
         raise RuntimeError("Verification jobs must be a positive integer.")
+    if host == "mini2" and account not in (None, "john.zhu.alt1"):
+        raise RuntimeError("Mini2 verification requires the existing main account.")
+    if local:
+        local_command(host, account, "true")  # Validate before any export or write.
+    dispatch = lambda script: local_command(host, account, script) if local else remote_command(host, account, script)
     clean(ROOT)
     sha = git(ROOT, "rev-parse", "HEAD")
     state = read_state(common)
     if state.get("historyReconciliations"):
         validate_reconciled_lineage(common, state, sha)
-    preflight = remote_preflight_script(account, runtime_prefix, node_executable, playwright_module, browser_executable)
-    result = subprocess.run(remote_command(host, account, preflight), check=True, capture_output=True, text=True, timeout=30)
+    preflight = remote_preflight_script(account, runtime_prefix, node_executable, playwright_module, browser_executable, host=host)
+    result = subprocess.run(dispatch(preflight), check=True, capture_output=True, text=True, timeout=30)
     try:
         identity = json.loads(result.stdout)
         if (not isinstance(identity, dict) or not isinstance(identity.get("account"), str)
@@ -525,6 +549,7 @@ def verify(common, host="mini2", runtime_prefix=None, account=None, node_executa
                 or not isinstance(identity.get("home"), str) or not Path(identity["home"]).is_absolute()
                 or not identity["account"] or identity["account"] == "root"
                 or account is not None and identity["account"] != account
+                or host == "mini2" and (identity["account"], identity["uid"], identity["home"]) != ("john.zhu.alt1", 503, "/Users/john.zhu.alt1")
                 or not isinstance(identity.get("uiRuntime"), dict)
                 or set(identity["uiRuntime"]) != {"node", "playwrightModule", "browser"}
                 or any(not isinstance(value, str) or not Path(value).is_absolute()
@@ -532,13 +557,13 @@ def verify(common, host="mini2", runtime_prefix=None, account=None, node_executa
             raise ValueError("Invalid verification identity")
     except (ValueError, TypeError):
         raise RuntimeError("Cannot validate selected verification identity; no export performed.")
-    guard = remote_preflight_script(account, runtime_prefix, node_executable, playwright_module, browser_executable, identity)
+    guard = remote_preflight_script(account, runtime_prefix, node_executable, playwright_module, browser_executable, identity, host=host)
     # Only committed files cross hosts. Keep the selected account's build cache,
     # but remove retired source files from its dedicated verification copy.
     archive = export_archive(sha)
     transfer = 'set -eu; mkdir -p "$HOME/vault-delivery"; vault_stage=$(mktemp -d "$HOME/vault-delivery/snapshot.XXXXXX"); trap \'rm -rf "$vault_stage"\' EXIT; tar -xf - -C "$vault_stage"; mkdir -p "$HOME/vault-delivery/macosBlocker"; rsync -a --delete --exclude=.build "$vault_stage/" "$HOME/vault-delivery/macosBlocker/"'
     try:
-        subprocess.run(remote_command(host, account, guarded_remote_script(guard, transfer)), stdin=archive.stdout, check=True)
+        subprocess.run(dispatch(guarded_remote_script(guard, transfer)), stdin=archive.stdout, check=True)
     finally:
         archive.stdout.close()
         if archive.wait():
@@ -554,7 +579,8 @@ def verify(common, host="mini2", runtime_prefix=None, account=None, node_executa
     if jobs is not None:
         checks[2] += " -j " + str(jobs)
     values = {"UI_PLAYWRIGHT_MODULE": identity["uiRuntime"]["playwrightModule"],
-              "UI_BROWSER_EXECUTABLE": identity["uiRuntime"]["browser"]}
+              "UI_BROWSER_EXECUTABLE": identity["uiRuntime"]["browser"],
+              "UI_BROWSER_MODE": "existing-main" if host == "mini2" else "headless"}
     if runtime_prefix:
         values.update({"VAULT_LLAMA_PREFIX": runtime_prefix, "HOMEBREW_PREFIX": runtime_prefix,
                        "PKG_CONFIG_PATH": runtime_prefix + "/lib/pkgconfig"})
@@ -562,7 +588,7 @@ def verify(common, host="mini2", runtime_prefix=None, account=None, node_executa
     environment = "export " + " ".join(shlex.quote(key + "=" + value) for key, value in values.items()) + " && "
     for command in checks:
         operation = 'cd "$HOME/vault-delivery/macosBlocker" && ' + environment + command
-        subprocess.run(remote_command(host, account, guarded_remote_script(guard, operation)), check=True)
+        subprocess.run(dispatch(guarded_remote_script(guard, operation)), check=True)
     clean(ROOT)
     if git(ROOT, "rev-parse", "HEAD") != sha:
         raise RuntimeError("Delivery HEAD changed during verification; verify again.")
@@ -570,6 +596,10 @@ def verify(common, host="mini2", runtime_prefix=None, account=None, node_executa
     state["verified"] = {"commit": sha, "host": host, "account": identity["account"], "uid": identity["uid"],
                          "home": identity["home"], "exportPath": identity["home"] + "/vault-delivery/macosBlocker",
                          "uiRuntime": identity["uiRuntime"], "at": time.time(), "checks": checks}
+    state["verified"]["uiBrowserMode"] = values["UI_BROWSER_MODE"]
+    state["verified"]["execution"] = "local" if local else "ssh"
+    if local:
+        state["verified"]["hostname"] = socket.gethostname()
     if runtime_prefix:
         state["verified"]["runtimePrefix"] = runtime_prefix
     if jobs is not None:
@@ -582,6 +612,90 @@ def launch(common, check_only):
     raise RuntimeError("Laptop Mac Vault development launch is retired. Build and test on available Mini1 or Mini2.")
 
 
+
+LEGACY_DELIVERY_CHECKOUT = "/Users/fengyue.john.zhu/Desktop/agentic/worktrees/vault-delivery/macosBlocker"
+
+
+def migration_custody(common):
+    # Preserve the current receipt verbatim and every historical archive/ref.
+    path = common / "vault-delivery.json"
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError("Migration requires the existing ordinary delivery receipt.")
+    archives = common / "vault-history-reconciliation"
+    if archives.is_symlink() or not archives.is_dir():
+        raise RuntimeError("Migration requires the existing historical archives.")
+    hashes = {}
+    for item in sorted(archives.iterdir()):
+        if item.is_symlink() or not item.is_file():
+            raise RuntimeError("Unexpected historical archive entry; no migration performed.")
+        hashes[item.name] = hashlib.sha256(item.read_bytes()).hexdigest()
+    return {"receiptHex": path.read_bytes().hex(), "archives": hashes,
+            "refs": git(ROOT, "for-each-ref", "--format=%(refname) %(objectname)", "refs/vault-delivery")}
+
+
+def migrate_mini2_checkout(source):
+    """Explicit one-time local path migration, followed only by ordinary merge."""
+    global ROOT
+    local_command("mini2", None, "true")
+    source = Path(source).resolve()
+    if source != ROOT or APPROVED_CHECKOUT.resolve() != APPROVED_CHECKOUT:
+        raise RuntimeError("Migration must use its own pushed task controller and the exact Mini2 checkout.")
+    clean(source)
+    candidate = git(source, "rev-parse", "HEAD")
+    if git(source, "remote", "get-url", "origin") != APPROVED_REMOTE_URL or pushed_source_head(source) != candidate:
+        raise RuntimeError("Migration requires the approved origin and exact pushed source.")
+    common = (source / git(source, "rev-parse", "--git-common-dir")).resolve()
+    checkout_common = (APPROVED_CHECKOUT / git(APPROVED_CHECKOUT, "rev-parse", "--git-common-dir")).resolve()
+    if checkout_common != common:
+        raise RuntimeError("Migration cannot route to another repository.")
+    with (common / "vault-delivery.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Another delivery operation is active; no migration performed.")
+        ROOT = APPROVED_CHECKOUT  # This explicit host migration is the only new bootstrap route.
+        clean(ROOT)
+        if git(ROOT, "branch", "--show-current") != BRANCH:
+            raise RuntimeError("Migration requires the canonical integration branch.")
+        setting = git(ROOT, "config", "--local", "--get-all", "vault.deliveryCheckout")
+        if setting != LEGACY_DELIVERY_CHECKOUT or git(ROOT, "config", "--get", "vault.deliveryCheckout") != setting:
+            raise RuntimeError("Migration requires the single unchanged legacy path; inspect any partial migration.")
+        head = git(ROOT, "rev-parse", "HEAD")
+        if head != git(ROOT, "rev-parse", "@{upstream}") or head != live_remote_commit() or not ancestor(head, candidate):
+            raise RuntimeError("Migration requires exact live upstream and source descending from delivery.")
+        state = read_state(common)
+        validate_reconciled_lineage(common, state, head)
+        validate_reconciled_lineage(common, state, candidate)
+        before = migration_custody(common)
+        record = common / "vault-host-migration-mini2-20261205.prepared.json"
+        complete = common / "vault-host-migration-mini2-20261205.complete.json"
+        if record.exists() or record.is_symlink() or complete.exists() or complete.is_symlink():
+            raise RuntimeError("Migration record exists; preserve it and inspect rather than replay.")
+        if git(source, "rev-parse", "HEAD") != candidate or pushed_source_head(source) != candidate:
+            raise RuntimeError("Migration source changed during preflight.")
+        clean(source)
+        clean(ROOT)
+        if git(ROOT, "rev-parse", "HEAD") != head or live_remote_commit() != head or migration_custody(common) != before:
+            raise RuntimeError("Migration inputs changed during preflight.")
+        evidence = {"version": 1, "host": socket.gethostname(), "uid": os.getuid(), "home": str(Path.home()),
+                    "source": candidate, "oldHead": head, "oldCheckout": setting, "newCheckout": str(ROOT),
+                    "at": time.time(), "before": before}
+        with record.open("x") as output:
+            json.dump(evidence, output, indent=2); output.write("\n"); output.flush(); os.fsync(output.fileno())
+        subprocess.run(["git", "-C", str(ROOT), "config", "--local", "--replace-all", "vault.deliveryCheckout",
+                        str(ROOT), "^" + re.escape(setting) + "$"], check=True)
+        if context() != common:
+            raise RuntimeError("Migrated checkout context mismatch; inspect the prepared record.")
+        integrate(common, source)
+        if git(ROOT, "rev-parse", "HEAD") != candidate or migration_custody(common) != before:
+            raise RuntimeError("Migration custody/ordinary merge mismatch; preserve evidence and inspect.")
+        evidence = {"version": 1, "at": time.time(), "source": candidate, "newHead": candidate,
+                    "preparedSHA256": hashlib.sha256(record.read_bytes()).hexdigest(), "historicalCustodyUnchanged": True}
+        with complete.open("x") as output:
+            json.dump(evidence, output, indent=2); output.write("\n"); output.flush(); os.fsync(output.fileno())
+        print("Migrated only the Mini2 local delivery path and ordinarily merged pushed source; fresh verification/push required.")
+
+
 def main():
     global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
@@ -590,6 +704,7 @@ def main():
     merge.add_argument("--source", required=True)
     verification = commands.add_parser("verify")
     verification.add_argument("--host", choices=["mini", "mini2"], default="mini2", help="Select an available suitable Mini: mini is Mini1; mini2 is Mini2")
+    verification.add_argument("--local", action="store_true", help="Run directly in the registered Mini2 main account, without another SSH/sudo session")
     verification.add_argument("--runtime-prefix", help="Absolute pinned llama runtime prefix on the selected test host")
     verification.add_argument("--jobs", type=int, help="Optional positive Swift build job count; default retains Swift's existing behavior")
     verification.add_argument("--account", help="Optional test-host account selected through existing SSH and noninteractive sudo")
@@ -606,7 +721,12 @@ def main():
     recovery = commands.add_parser("recover-metadata-history", help="Adopt only the explicitly owner-approved metadata mapping; then ordinarily integrate its reviewed source")
     recovery.add_argument("--source", required=True)
     recovery.add_argument("--policy", choices=SUPPORTED_METADATA_RECOVERIES, required=True)
+    migration = commands.add_parser("migrate-mini2-checkout", help="One-time owner-authorized Mini2 home-path migration; preserves history and ordinarily merges its pushed controller")
+    migration.add_argument("--source", required=True)
     args = parser.parse_args()
+    if args.command == "migrate-mini2-checkout":
+        migrate_mini2_checkout(args.source)
+        return
     if args.command in ("reconcile-history", "recover-metadata-history"):
         source = Path(args.source).resolve()
         clean(source)
@@ -628,7 +748,7 @@ def main():
             integrate(common, args.source)
         elif args.command == "verify":
             verify(common, args.host, args.runtime_prefix, args.account,
-                   args.node_executable, args.playwright_module, args.browser_executable, args.jobs)
+                   args.node_executable, args.playwright_module, args.browser_executable, args.jobs, args.local)
         elif args.command == "launch":
             launch(common, args.check)
         elif args.command == "reconcile-history":

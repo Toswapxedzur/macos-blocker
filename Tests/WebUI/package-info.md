@@ -4,7 +4,8 @@
 late history/member status updates without request loops, retained history and
 Recording state, one explicit retry, and warning removal after recovery. Its
 entry point is `runActivityStorageFailureTests()` in the existing Activity fixture.
-On Mini2, use the existing main browser/profile: the older headless launcher below
+On Mini2, use `UI_BROWSER_MODE=existing-main` with the fixture runner and open its
+reported localhost URL in one owned main-profile tab. The older headless mode
 creates a separate context and does not satisfy the December5 owner restriction.
 
 `activity-lists.js` loads the production Activity renderer into the existing

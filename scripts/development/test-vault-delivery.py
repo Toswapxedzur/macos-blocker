@@ -133,12 +133,15 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("'VAULT_LLAMA_PREFIX=" + prefix + "'", scripts[2])
         self.assertIn('UI_PLAYWRIGHT_MODULE=', scripts[5])
         self.assertIn('UI_BROWSER_EXECUTABLE=', scripts[5])
+        self.assertIn('UI_BROWSER_MODE=' + ('existing-main' if host == 'mini2' else 'headless'), scripts[5])
         verified = delivery.read_state(self.common)["verified"]
         self.assertEqual(verified["host"], host)
         self.assertEqual(verified["account"], "john.zhu.alt1")
         self.assertEqual(verified["uid"], 503)
         self.assertEqual(verified["home"], identity["home"])
         self.assertEqual(verified["uiRuntime"], identity["uiRuntime"])
+        self.assertEqual(verified["uiBrowserMode"], 'existing-main' if host == 'mini2' else 'headless')
+        self.assertEqual(verified["execution"], 'ssh')
         self.assertEqual(verified["exportPath"], identity["home"] + '/vault-delivery/macosBlocker')
         self.assertEqual(verified["commit"], self.first)
         self.assertEqual(verified["runtimePrefix"], prefix)
@@ -153,7 +156,7 @@ class DeliveryTests(unittest.TestCase):
         self.check_selected_host_routes_export_and_all_checks_and_records_exact_identity("mini2")
 
     def test_default_mini2_preserves_home_runtime_defaults(self):
-        identity = self.remote_fixture("john.zhu", 501, "/Users/john.zhu")
+        identity = self.remote_fixture()
         original_run = subprocess.run
         remote = []
         def run(command, **kwargs):
@@ -179,6 +182,25 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotIn('jobs',verified)
         self.assertTrue(all(' -j ' not in command for command in verified['checks']))
 
+    def test_mini2_alternate_account_refused_before_dispatch_or_export(self):
+        for account in ['vaultcompat_arm401u', 'john.zhu', 'root']:
+            with self.subTest(account=account), patch.object(delivery, 'export_archive') as archive, patch.object(delivery, 'remote_command') as remote:
+                with self.assertRaisesRegex(RuntimeError, 'main account'):
+                    delivery.verify(self.common, 'mini2', account=account)
+                archive.assert_not_called()
+                remote.assert_not_called()
+
+    def test_mini2_default_ssh_identity_refused_before_export(self):
+        original_run = subprocess.run
+        for identity in [self.remote_fixture('vaultcompat_arm401u',512,'/Users/vaultcompat_arm401u'), self.remote_fixture(uid=501), self.remote_fixture(home='/Users/other')]:
+            def run(command, **kwargs):
+                if command[0] == 'ssh': return subprocess.CompletedProcess(command,0,stdout=json.dumps(identity))
+                return original_run(command, **kwargs)
+            with self.subTest(identity=identity), patch.object(delivery.subprocess,'run',side_effect=run), patch.object(delivery,'export_archive') as archive:
+                with self.assertRaisesRegex(RuntimeError,'identity'):
+                    delivery.verify(self.common)
+                archive.assert_not_called()
+
     def test_invalid_jobs_refuse_before_remote_preflight_or_export(self):
         self.verified()
         original = (self.common/'vault-delivery.json').read_bytes()
@@ -197,6 +219,25 @@ class DeliveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "account|host|Mini2"):
                     delivery.remote_command(host,account,"true")
                 remote.assert_not_called()
+
+    def test_local_verification_refuses_wrong_host_before_export(self):
+        self.verified()
+        original = (self.common/'vault-delivery.json').read_bytes()
+        with patch.object(delivery.socket, 'gethostname', return_value='laptop'), patch.object(delivery, 'export_archive') as archive:
+            with self.assertRaisesRegex(RuntimeError, 'registered Mini2'):
+                delivery.verify(self.common, 'mini2', local=True)
+            archive.assert_not_called()
+        self.assertEqual((self.common/'vault-delivery.json').read_bytes(), original)
+
+    def test_local_dispatch_never_switches_accounts_or_uses_ssh(self):
+        with patch.object(delivery.Path, 'home', return_value=Path('/Users/john.zhu.alt1')), \
+             patch.object(delivery.os, 'getuid', return_value=503), \
+             patch.object(delivery.socket, 'gethostname', return_value='Johns-Mac-mini.local'), \
+             patch.object(delivery.platform, 'machine', return_value='arm64'):
+            self.assertEqual(delivery.local_command('mini2', 'john.zhu.alt1', 'true'), ['/bin/sh', '-c', 'true'])
+            for host, account in [('mini', None), ('mini2', 'root'), ('mini2', 'other')]:
+                with self.assertRaisesRegex(RuntimeError, 'registered Mini2'):
+                    delivery.local_command(host, account, 'true')
 
     def test_failed_account_preflight_preserves_receipt_and_never_exports(self):
         self.verified()

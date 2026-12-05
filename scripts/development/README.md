@@ -44,8 +44,8 @@ later integrations; the preserved remote integration ref remains checked.
 Existing preparation/adoption records and preservation collisions prevent
 replay. If a partial operation fails, preserve its archive, refs and receipt
 for reviewed recovery; do not delete evidence, edit receipts or reset refs.
-Only the explicit reconciliation command may bootstrap from a reviewed
-standalone controller into the registered canonical checkout. All ordinary
+Only an explicit reconciliation, approved metadata recovery or bounded Mini2
+path-migration command may bootstrap from a reviewed standalone controller into the registered canonical checkout. All ordinary
 commands keep the shared-checkout restriction.
 
 ## Approved metadata-rewrite recovery
@@ -87,6 +87,19 @@ wrong trees, changed receipts/remotes/source, dirty worktrees, partial recovery 
 audit tampering. It is included in normal controller verification.
 
 Verification defaults to Mini2; `verify --host mini2` is equivalent.
+Mini2 verification now uses `UI_BROWSER_MODE=existing-main`: each UI check prints
+an `OPEN_EXISTING_MAIN_BROWSER` localhost URL. Open it in one owned temporary tab
+of the existing main browser. The fixture runs the same assertions at the requested
+viewport and720px using same-profile frames and in-memory fixture storage; no
+browser/account/profile is created. Preserve unrelated tabs and close the owned
+tab afterward. The runner records actual test failures and times out after120s;
+it cannot silently substitute a headless browser. Screenshots use native capture.
+
+From the registered Mini2 main account itself, `verify --host mini2 --local`
+runs the identity/export/check guards locally, without a second SSH or sudo login.
+It refuses other machines/accounts and records the observed hostname/execution
+mode. The approved shared checkout is home-relative; historical receipts are
+preserved. Mini1 retains its existing headless verification route.
 If that host uses a pinned source runtime instead of Homebrew, also pass
 `--runtime-prefix /absolute/remote/runtime/install`. All checks still run on
 the selected host, and the receipt records that host, prefix and exact commit.
@@ -96,8 +109,10 @@ When the selected test account differs from its SSH login, use
 `verify --host mini2 --account john.zhu.alt1`. Every preflight, committed source
 export and check uses the existing SSH connection followed by noninteractive
 `sudo -n -H -u` for that account. No SSH configuration or account credentials
-are changed. The controller validates a nonroot effective account, UID and its
-actual home directory before copying source, then rechecks that identity before
+are changed. Mini2 requires john.zhu.alt1/UID503, /Users/john.zhu.alt1, the registered
+arm64 Mini2 host and existing main browser; alternate Mini2 accounts are refused
+before export. Direct UI fixture entry also refuses headless mode on Mini2.
+The controller validates the selected effective account, UID and its actual home directory before copying source, then rechecks that identity before
 each operation. Existing export parent/target paths must be nonsymlink directories
 owned by that UID and contain no Git metadata; unsafe/foreign targets are refused
 before any cleanup or copy. Export/build files stay in the selected account's
@@ -113,8 +128,9 @@ Successful receipts record host, effective account/UID/home, export directory,
 UI runtime paths, optional llama runtime prefix and exact tested commit. A failed
 identity/runtime check cannot write a new verification receipt. These checks do
 not prove native Aqua permissions or live app behavior; those remain separate
-acceptance steps. The five verification steps are screen-free builds and isolated
-headless UI suites under the selected effective UID/home. Noninteractive sudo is
+acceptance steps. The verification steps run builds and UI fixtures under the selected effective
+UID/home. Mini2 uses one owned tab in the existing main browser; Mini1 retains
+its headless fixture route. Noninteractive sudo is
 not proof of an Aqua/audit desktop session or actual desktop input. If a future
 suite needs GUI bootstrap, stop for a separately reviewed selected-user route;
 never borrow the SSH login's GUI session. Optional `--jobs 2` bounds Swift build
@@ -150,3 +166,20 @@ variable; see [App Group signing](../signing/README.md). On a suitable Mini, met
 launcher fixtures are testable without credentials. Apple-authorized App Group
 execution and live Safari acceptance require valid installed signing material
 and remain separate verification steps.
+
+## One-time Mini2 delivery path migration
+
+The December4 owner migration made Mini2 source authoritative. Its copied local
+Git setting may still name the laptop home, and its shared launcher may be absent.
+Run the committed/pushed task controller's `migrate-mini2-checkout --source <that
+same task>` once on the registered Mini2 main account. This command accepts only
+the exact old laptop path to the exact home-relative canonical delivery checkout
+in the same Git repository. It requires clean source/delivery, pushed source,
+exact live integration upstream, descendant source and intact historical custody.
+It writes separate exclusive prepared/completion records, changes only the local
+path setting, and performs the normal integration merge. It never rewrites any
+historical receipt/ref, resets a branch, verifies, pushes or launches an app.
+Any existing migration record or partial state stops replay for inspection.
+Afterward the canonical checkout's `scripts/development/vault-delivery.py` can
+run ordinary commands directly if the shared launcher has not been synchronized.
+Fresh exact-commit Mini verification and normal push remain required.

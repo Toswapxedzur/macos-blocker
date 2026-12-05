@@ -1,8 +1,14 @@
 # Classifier UI regressions
 
-`autosave.mjs` serves the production assets in owned, isolated headless Playwright
-sessions and closes its browser/context in a guaranteed cleanup path. Run on the
-Mini1 for product checks; no laptop test execution.
+`autosave.mjs` serves the production assets on the selected Mini; no laptop test
+execution. On Mini2 it requires john.zhu.alt1/UID503 on the registered arm64 host
+and defaults to `UI_BROWSER_MODE=existing-main`; headless mode is refused.
+`existing-main-browser.mjs` reports a localhost URL for one owned tab in the
+existing main browser, executes the same fixture assertions in sized frames,
+uses fixture-local RAM storage, and rejects missing/failing/mismatched results.
+It launches no browser, context, account or profile; the operator verifies the
+existing main-profile selection and closes the owned tab. Native capture supplies
+screenshots. Mini1 retains its isolated headless route and guaranteed cleanup.
 `UI_PLAYWRIGHT_MODULE`, `UI_BROWSER_EXECUTABLE`, `UI_WIDTH`, `UI_HEIGHT`, optional
 `UI_TEST_SCRIPT` and `UI_TEST_EXPRESSION` select the existing runtime and case.
 

@@ -3,12 +3,25 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import os from 'node:os';
+import {createExistingMainSession} from './existing-main-browser.mjs';
 
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const desktopAssets=process.env.UI_ASSET_ROOT ? path.resolve(process.env.UI_ASSET_ROOT) : null;
+// Mini2's owner requires the existing main account/profile even for direct runs.
+// Recognize either registered machine or its home/account to fail closed if
+// an alternate login or a test export changes only one part of the identity.
+const mini2=os.hostname().split('.')[0]==='Johns-Mac-mini' || os.homedir()==='/Users/john.zhu.alt1';
+const browserMode=process.env.UI_BROWSER_MODE || (mini2 ? 'existing-main' : 'headless');
+if(mini2 && (os.homedir()!=='/Users/john.zhu.alt1' || process.getuid()!==503 || os.userInfo().username!=='john.zhu.alt1'
+  || os.hostname().split('.')[0]!=='Johns-Mac-mini' || os.arch()!=='arm64' || browserMode!=='existing-main'))
+  throw Error('Mini2 UI tests require the existing main account and browser profile');
+if(!['headless','existing-main'].includes(browserMode))throw Error('Unsupported UI_BROWSER_MODE');
+if(browserMode==='existing-main' && process.argv[2])throw Error('Use native capture for screenshots in existing-main mode');
+const existingMain=browserMode==='existing-main' ? await createExistingMainSession(repo) : null;
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer(async(req,res)=>{
   try{
+    if(existingMain && await existingMain.handle(req,res))return;
     let requestPath=new URL(req.url,'http://localhost').pathname;
     const classifierAsset=requestPath.match(/^\/Sources\/MacBlockerWebUI\/WebAssets\/classifier\/(app\.js|app\.css|strings\.js|notice-language\.js)$/);
     if(classifierAsset && !desktopAssets)requestPath='/classifier/Sources/VaultClassifierApp/WebAssets/'+classifierAsset[1];
@@ -18,11 +31,18 @@ const server=http.createServer(async(req,res)=>{
     const file=path.resolve(base,desktopPath ? requestPath.slice('/Sources/MacBlockerWebUI/WebAssets/'.length) : '.'+requestPath);
     if(!file.startsWith(base+path.sep))throw Error('Outside fixture root');
     res.setHeader('Content-Type',types[path.extname(file)]||'text/plain');
-    res.end(await fs.readFile(file));
+    let body=await fs.readFile(file);
+    if(existingMain && path.extname(file)==='.html')body=existingMain.initializeHTML(body);
+    res.end(body);
   }catch{res.writeHead(404);res.end();}
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const url=`http://127.0.0.1:${server.address().port}${process.env.UI_TEST_PAGE || '/classifier/Tests/WebUI/autosave.html'}`;
+if(existingMain){
+  try{await existingMain.run(new URL(url).origin);console.log('RESULT PASS');}
+  catch(error){console.error(error);process.exitCode=1;}
+  finally{await new Promise(resolve=>server.close(resolve));}
+}else{
 let browser,context;
 try{
   const playwrightPath=process.env.UI_PLAYWRIGHT_MODULE || path.join(os.homedir(),'agentic-tooling-test-env/lib/python3.14/site-packages/playwright/driver/package/index.mjs');
@@ -76,4 +96,5 @@ finally{
       await new Promise(resolve=>server.close(resolve));
     }
   }
+}
 }

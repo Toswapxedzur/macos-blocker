@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run on mini1 only; all refs/remotes/receipts below are disposable fixtures."""
+"""Run on the selected Mini; all refs/remotes/receipts below are disposable local fixtures."""
 import importlib.util
 import json
 from pathlib import Path
@@ -256,5 +256,89 @@ class ReconciliationTests(unittest.TestCase):
         with patch.object(delivery.subprocess,'Popen',side_effect=observe_export):
             with self.assertRaisesRegex(RuntimeError,'discarded old history'):delivery.verify(self.common)
         self.assertEqual(exports,[]);self.assertEqual((self.common/'vault-delivery.json').read_bytes(),raw)
+
+class Mini2PathMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.f = ReconciliationTests(); self.f.setUp()
+        f = self.f
+        self.repo, self.source, self.common = f.repo, f.source, f.common
+        f.reconcile(); f.verify_and_push()
+        self.head = f.git(self.repo, 'rev-parse', 'HEAD')
+        (self.source/'new-controller').write_text('reviewed portable controller')
+        f.commit(self.source, 'portable controller')
+        f.run_git(self.source,'push','-u','origin','fixture-rewritten')
+        f.run_git(self.repo,'config','--local','vault.deliveryCheckout',delivery.LEGACY_DELIVERY_CHECKOUT)
+        self.before = delivery.migration_custody(self.common)
+        self.record = self.common/'vault-host-migration-mini2-20261205.prepared.json'
+        self.complete = self.common/'vault-host-migration-mini2-20261205.complete.json'
+
+    def tearDown(self): self.f.tearDown()
+
+    def migrate(self):
+        with patch.object(delivery,'ROOT',self.source), patch.object(delivery,'local_command',return_value=['/bin/sh','-c','true']):
+            delivery.migrate_mini2_checkout(self.source)
+
+    def unchanged(self):
+        self.assertEqual(self.f.git(self.repo,'config','--local','--get','vault.deliveryCheckout'),delivery.LEGACY_DELIVERY_CHECKOUT)
+        self.assertEqual(self.f.git(self.repo,'rev-parse','HEAD'),self.head)
+        self.assertEqual(delivery.migration_custody(self.common),self.before)
+        self.assertFalse(self.record.exists()); self.assertFalse(self.complete.exists())
+
+    def test_exact_migration_keeps_history_and_requires_new_verify_push(self):
+        with patch.object(delivery,'verify') as verify, patch.object(delivery,'launch') as launch:
+            self.migrate()
+        verify.assert_not_called(); launch.assert_not_called()
+        self.assertEqual(delivery.context(),self.common)
+        self.assertEqual(delivery.migration_custody(self.common),self.before)
+        self.assertEqual(self.f.git(self.repo,'rev-parse','HEAD'),self.f.git(self.source,'rev-parse','HEAD'))
+        self.assertEqual(json.loads(self.record.read_text())['before'],self.before)
+        self.assertTrue(json.loads(self.complete.read_text())['historicalCustodyUnchanged'])
+        with self.assertRaisesRegex(RuntimeError,'remote verification'): delivery.check_launch(self.common)
+        with self.assertRaisesRegex(RuntimeError,'legacy path|record exists'): self.migrate()
+
+    def test_dirty_source_is_refused_without_mutation(self):
+        (self.source/'owner-edit').write_text('preserve')
+        with self.assertRaisesRegex(RuntimeError,'uncommitted'): self.migrate()
+        self.unchanged()
+
+    def test_unpushed_source_is_refused_without_mutation(self):
+        (self.source/'new-controller').write_text('not pushed'); self.f.commit(self.source,'unpublished local source')
+        with self.assertRaisesRegex(RuntimeError,'pushed source'): self.migrate()
+        self.unchanged()
+
+    def test_actual_remote_drift_is_refused_without_mutation(self):
+        self.f.run_git(self.f.remote,'update-ref','refs/heads/'+delivery.BRANCH,self.f.new)
+        with self.assertRaisesRegex(RuntimeError,'live upstream'): self.migrate()
+        self.unchanged()
+
+    def test_historical_archive_tampering_is_refused_without_mutation(self):
+        path=delivery.snapshot_path(self.common,self.f.old,self.f.new); path.write_bytes(path.read_bytes()+b' ')
+        self.before=delivery.migration_custody(self.common)
+        with self.assertRaisesRegex(RuntimeError,'receipt bytes changed'): self.migrate()
+        self.unchanged()
+
+    def test_existing_prepared_record_prevents_replay(self):
+        self.record.write_text('prior prepared attempt')
+        with self.assertRaisesRegex(RuntimeError,'record exists'): self.migrate()
+        self.assertEqual(self.record.read_text(),'prior prepared attempt')
+        self.assertEqual(self.f.git(self.repo,'rev-parse','HEAD'),self.head)
+        self.assertEqual(delivery.migration_custody(self.common),self.before)
+
+    def test_partial_merge_failure_keeps_prepared_evidence_and_refuses_replay(self):
+        with patch.object(delivery,'integrate',side_effect=RuntimeError('fixture merge failure')):
+            with self.assertRaisesRegex(RuntimeError,'fixture merge failure'): self.migrate()
+        self.assertTrue(self.record.exists()); self.assertFalse(self.complete.exists())
+        self.assertEqual(self.f.git(self.repo,'rev-parse','HEAD'),self.head)
+        self.assertEqual(delivery.migration_custody(self.common),self.before)
+        raw=self.record.read_bytes()
+        with self.assertRaisesRegex(RuntimeError,'legacy path'): self.migrate()
+        self.assertEqual(self.record.read_bytes(),raw)
+
+    def test_wrong_local_host_refused_before_migration_checks(self):
+        with patch.object(delivery,'ROOT',self.source), patch.object(delivery,'local_command',side_effect=RuntimeError('wrong host')), patch.object(delivery,'pushed_source_head') as remote:
+            with self.assertRaisesRegex(RuntimeError,'wrong host'): delivery.migrate_mini2_checkout(self.source)
+            remote.assert_not_called()
+        self.unchanged()
+
 
 if __name__=='__main__':unittest.main(verbosity=2)
