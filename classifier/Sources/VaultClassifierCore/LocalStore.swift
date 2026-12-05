@@ -124,8 +124,7 @@ public final class LocalStateFile: @unchecked Sendable {
 
     public func load(or defaultState: LocalClassifierState = .init()) throws -> LocalClassifierState {
         Self.ioQueue.sync {}
-        guard FileManager.default.fileExists(atPath: url.path) else { return defaultState }
-        let storedData = try Data(contentsOf: url)
+        guard let storedData = try Self.optionalData(at: url) else { return defaultState }
         var state = try JSONDecoder().decode(LocalClassifierState.self, from: storedData)
         try DormantKnowledgeArchive.preserve(from: storedData, beside: url)
         let directory = collectedDirectory
@@ -138,14 +137,11 @@ public final class LocalStateFile: @unchecked Sendable {
             // Entries still inside the state (saved before the split) stay; the
             // next save moves them out.
             var known = Set(state.workspaceCatalog.datasets[index].collectedEntries.map(\.id))
-            for platform in (try? manager.contentsOfDirectory(at: datasetDirectory, includingPropertiesForKeys: nil)) ?? [] {
-                for day in (try? manager.contentsOfDirectory(at: platform, includingPropertiesForKeys: nil)) ?? [] where day.pathExtension == "json" {
-                    guard let data = try? Data(contentsOf: day),
-                          let payload = try? StorageSchemaPolicy(format: "classifier.collected").payload(from: data),
-                          let entries = try? JSONDecoder().decode([CollectedPlatformEntry].self, from: payload) else {
-                        if let data = try? Data(contentsOf: day) { _ = try StorageSchemaPolicy(format: "classifier.collected").payload(from: data) }
-                        continue
-                    }
+            for platform in try Self.optionalContents(of: datasetDirectory) where platform.lastPathComponent != ".DS_Store" {
+                for day in try manager.contentsOfDirectory(at: platform, includingPropertiesForKeys: nil) where day.pathExtension == "json" {
+                    let data = try Data(contentsOf: day)
+                    let payload = try StorageSchemaPolicy(format: "classifier.collected").payload(from: data)
+                    let entries = try JSONDecoder().decode([CollectedPlatformEntry].self, from: payload)
                     for entry in entries where known.insert(entry.id).inserted {
                         state.workspaceCatalog.datasets[index].collectedEntries.append(entry)
                     }
@@ -158,17 +154,15 @@ public final class LocalStateFile: @unchecked Sendable {
         Self.lock.unlock()
         // Successful decoding is the only alpha import path. Future formats
         // throw above, before any collected file or state can be rewritten.
-        let disk = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        let disk = try JSONSerialization.jsonObject(with: storedData) as? [String: Any]
         if (disk?["schemaVersion"] as? Int) != LocalClassifierState.currentSchemaVersion || disk?["storageMetadata"] == nil { try save(state) }
         return state
     }
 
     public func save(_ state: LocalClassifierState) throws {
-        if FileManager.default.fileExists(atPath: url.path) {
-            let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-            guard let root else { throw StorageSchemaError.unsupported("invalid Classifier document") }
-            try StorageSchemaPolicy(format: "classifier.state", currentSchema: LocalClassifierState.currentSchemaVersion).validateFlat(root)
-        }
+        // Report known refusals to the caller before enqueueing a replacement
+        // or retention deletion. The queued writer repeats this fresh check.
+        _ = try Self.writePlan(for: state, url: url)
         let key = url.path
         let fileURL = url
         Self.lock.lock()
@@ -181,6 +175,59 @@ public final class LocalStateFile: @unchecked Sendable {
 
     public func flushSynchronously() { Self.ioQueue.sync {} }
     public static func flushAllPendingWrites() { ioQueue.sync {} }
+
+    static func isAbsent(_ error: Error) -> Bool {
+        let error = error as NSError
+        let noEntry = Int(POSIXErrorCode.ENOENT.rawValue)
+        if error.domain == NSPOSIXErrorDomain { return error.code == noEntry }
+        guard error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoSuchFileError else { return false }
+        let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError
+        guard let underlying else { return true }
+        if underlying.domain == NSPOSIXErrorDomain { return underlying.code == noEntry }
+        // swift-corelibs-foundation FoundationErrors.swift wraps Win32's
+        // ERROR_FILE_NOT_FOUND(2)/ERROR_PATH_NOT_FOUND(3) in this domain.
+        // Other cases, including an unavailable drive, are not absence proof.
+        return underlying.domain == "org.swift.Foundation.WindowsError" && [2, 3].contains(underlying.code)
+    }
+
+    private static func optionalData(at url: URL) throws -> Data? {
+        do { return try Data(contentsOf: url) }
+        catch { if isAbsent(error) { return nil }; throw error }
+    }
+
+    private static func optionalContents(of directory: URL) throws -> [URL] {
+        do { return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }
+        catch { if isAbsent(error) { return [] }; throw error }
+    }
+
+    private static func validateCollectedDestination(_ url: URL) throws {
+        guard let data = try optionalData(at: url) else { return }
+        let payload = try StorageSchemaPolicy(format: "classifier.collected").payload(from: data)
+        _ = try JSONDecoder().decode([CollectedPlatformEntry].self, from: payload)
+    }
+
+    private static func writePlan(for state: LocalClassifierState, url: URL) throws
+        -> (days: [String: [CollectedPlatformEntry]], previous: [String: CollectedDaySignature]) {
+        try validateStateDestination(url)
+        let days = collectedDays(of: state)
+        lock.lock()
+        let previous = writtenDays[url.path] ?? [:]
+        lock.unlock()
+        let directory = collectedDirectory(for: url)
+        // Check all replacements/removals before the first write; a schema
+        // header alone does not establish that a payload is safe to replace.
+        for relative in Set(days.keys).union(previous.keys) {
+            if let entries = days[relative], previous[relative] == signature(entries) { continue }
+            try validateCollectedDestination(directory.appendingPathComponent(relative))
+        }
+        return (days, previous)
+    }
+
+    private static func validateStateDestination(_ url: URL) throws {
+        if let data = try optionalData(at: url) {
+            _ = try JSONDecoder().decode(LocalClassifierState.self, from: data)
+        }
+    }
 
     private static func drainPendingWrites(key: String, url: URL) {
         while true {
@@ -200,14 +247,9 @@ public final class LocalStateFile: @unchecked Sendable {
         do {
             let manager = FileManager.default
             let policy = StorageSchemaPolicy(format: "classifier.state", currentSchema: LocalClassifierState.currentSchemaVersion)
-            if manager.fileExists(atPath: url.path) {
-                let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-                guard let root else { throw StorageSchemaError.unsupported("invalid Classifier document") }
-                try policy.validateFlat(root)
-            }
+            let (days, previous) = try writePlan(for: state, url: url)
             try VaultPrivateFile.createDirectory(at: url.deletingLastPathComponent(), fileManager: manager)
             // The collected entries go to their day files; the state file holds the rest.
-            let days = collectedDays(of: state)
             var slim = state
             slim.schemaVersion = LocalClassifierState.currentSchemaVersion
             slim.storageMetadata = policy.metadata
@@ -215,9 +257,6 @@ public final class LocalStateFile: @unchecked Sendable {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let directory = collectedDirectory(for: url)
-            lock.lock()
-            let previous = writtenDays[url.path] ?? [:]
-            lock.unlock()
             var written: [String: CollectedDaySignature] = [:]
             let compact = JSONEncoder()
             for (relative, entries) in days {
@@ -227,18 +266,25 @@ public final class LocalStateFile: @unchecked Sendable {
                 let file = directory.appendingPathComponent(relative)
                 try VaultPrivateFile.createDirectory(at: file.deletingLastPathComponent(), fileManager: manager)
                 let dayPolicy = StorageSchemaPolicy(format: "classifier.collected")
-                try dayPolicy.checkDestination(file)
+                try validateCollectedDestination(file)
                 try dayPolicy.wrap(compact.encode(entries)).write(to: file, options: .atomic)
                 try VaultPrivateFile.restrict(file, fileManager: manager)
             }
             for relative in previous.keys where written[relative] == nil {
-                try? manager.removeItem(at: directory.appendingPathComponent(relative))
+                let file = directory.appendingPathComponent(relative)
+                if try optionalData(at: file) != nil {
+                    try validateCollectedDestination(file)
+                    try manager.removeItem(at: file)
+                }
             }
+            // Day processing can take time. Refuse a newly unsupported main
+            // destination too, and don't advance its cache before persistence.
+            try validateStateDestination(url)
+            try encoder.encode(slim).write(to: url, options: .atomic)
+            try VaultPrivateFile.restrict(url, fileManager: manager)
             lock.lock()
             writtenDays[url.path] = written
             lock.unlock()
-            try encoder.encode(slim).write(to: url, options: .atomic)
-            try VaultPrivateFile.restrict(url, fileManager: manager)
         } catch {
             // Best-effort background persistence; the session state remains authoritative.
         }
