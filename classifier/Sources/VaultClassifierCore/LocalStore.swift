@@ -106,9 +106,9 @@ public final class LocalStateFile: @unchecked Sendable {
     private static let lock = NSLock()
     private static var pending: [String: LocalClassifierState] = [:]
     private static var scheduled: Set<String> = []
-    /// Per state file: each collected-entries day file last written → its
-    /// signature, so a save rewrites only the days that changed.
-    private static var writtenDays: [String: [String: CollectedDaySignature]] = [:]
+    /// Last persisted entries per state/day file. Exact, copy-on-write snapshots
+    /// detect metadata-only edits without encoding all history on each save.
+    private static var writtenDays: [String: [String: [CollectedPlatformEntry]]] = [:]
 
     public init(url: URL) { self.url = url }
 
@@ -148,9 +148,9 @@ public final class LocalStateFile: @unchecked Sendable {
                 }
             }
         }
-        let signatures = savedInside ? [:] : Self.collectedDays(of: state).mapValues(Self.signature)
+        let days = savedInside ? [:] : Self.collectedDays(of: state)
         Self.lock.lock()
-        Self.writtenDays[url.path] = signatures
+        Self.writtenDays[url.path] = days
         Self.lock.unlock()
         // Successful decoding is the only alpha import path. Future formats
         // throw above, before any collected file or state can be rewritten.
@@ -207,7 +207,7 @@ public final class LocalStateFile: @unchecked Sendable {
     }
 
     private static func writePlan(for state: LocalClassifierState, url: URL) throws
-        -> (days: [String: [CollectedPlatformEntry]], previous: [String: CollectedDaySignature]) {
+        -> (days: [String: [CollectedPlatformEntry]], previous: [String: [CollectedPlatformEntry]]) {
         try validateStateDestination(url)
         let days = collectedDays(of: state)
         lock.lock()
@@ -217,7 +217,7 @@ public final class LocalStateFile: @unchecked Sendable {
         // Check all replacements/removals before the first write; a schema
         // header alone does not establish that a payload is safe to replace.
         for relative in Set(days.keys).union(previous.keys) {
-            if let entries = days[relative], previous[relative] == signature(entries) { continue }
+            if let entries = days[relative], previous[relative] == entries { continue }
             try validateCollectedDestination(directory.appendingPathComponent(relative))
         }
         return (days, previous)
@@ -257,12 +257,9 @@ public final class LocalStateFile: @unchecked Sendable {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let directory = collectedDirectory(for: url)
-            var written: [String: CollectedDaySignature] = [:]
             let compact = JSONEncoder()
             for (relative, entries) in days {
-                let signature = signature(entries)
-                written[relative] = signature
-                guard previous[relative] != signature else { continue }
+                guard previous[relative] != entries else { continue }
                 let file = directory.appendingPathComponent(relative)
                 try VaultPrivateFile.createDirectory(at: file.deletingLastPathComponent(), fileManager: manager)
                 let dayPolicy = StorageSchemaPolicy(format: "classifier.collected")
@@ -270,7 +267,7 @@ public final class LocalStateFile: @unchecked Sendable {
                 try dayPolicy.wrap(compact.encode(entries)).write(to: file, options: .atomic)
                 try VaultPrivateFile.restrict(file, fileManager: manager)
             }
-            for relative in previous.keys where written[relative] == nil {
+            for relative in previous.keys where days[relative] == nil {
                 let file = directory.appendingPathComponent(relative)
                 if try optionalData(at: file) != nil {
                     try validateCollectedDestination(file)
@@ -283,7 +280,7 @@ public final class LocalStateFile: @unchecked Sendable {
             try encoder.encode(slim).write(to: url, options: .atomic)
             try VaultPrivateFile.restrict(url, fileManager: manager)
             lock.lock()
-            writtenDays[url.path] = written
+            writtenDays[url.path] = days
             lock.unlock()
         } catch {
             // Best-effort background persistence; the session state remains authoritative.
@@ -314,29 +311,9 @@ public final class LocalStateFile: @unchecked Sendable {
         return days
     }
 
-    /// Cheap change detector for one day file: an update to an entry moves its
-    /// last-seen time or observation count.
-    static func signature(_ entries: [CollectedPlatformEntry]) -> CollectedDaySignature {
-        var signature = CollectedDaySignature()
-        for entry in entries {
-            signature.count += 1
-            signature.lastSeen &+= entry.lastObservedAtMilliseconds
-            signature.observations &+= entry.observationCount
-            signature.textBytes &+= (entry.text?.utf8.count ?? 0) + entry.title.utf8.count + entry.creatorName.utf8.count
-        }
-        return signature
-    }
-
     static func pathComponent(_ value: String) -> String {
         String(value.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." ? $0 : "_" })
     }
-}
-
-struct CollectedDaySignature: Equatable, Sendable {
-    var count = 0
-    var lastSeen: Int64 = 0
-    var observations = 0
-    var textBytes = 0
 }
 
 public enum PlatformCollectionError: Error, Equatable, LocalizedError, Sendable {

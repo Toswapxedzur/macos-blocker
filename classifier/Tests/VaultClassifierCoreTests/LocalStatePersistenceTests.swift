@@ -28,6 +28,106 @@ final class LocalStatePersistenceTests: XCTestCase {
                 try JSONSerialization.data(withJSONObject: future), Data("{".utf8)]
     }
 
+    func testCollectedMetadataEditsSurviveSaveAndReloadWithoutNewObservation() throws {
+        let edits: [(String, (inout CollectedPlatformEntry) -> Void)] = [
+            ("title", { $0.title = "Saved title 維持" }),
+            ("creatorName", { $0.creatorName = "Other creator" }),
+            ("text", { $0.text = "Other text" }),
+            ("summary", { $0.summary = "Other summary" }),
+            ("canonicalURL", { $0.canonicalURL = "https://example.test/b" }),
+            ("sourceIconURL", { $0.sourceIconURL = "https://yt3.googleusercontent.com/b.png" }),
+            ("sourceAliases", { $0.sourceAliases = ["youtube:channel:other"] }),
+            ("suppliedTags", { $0.suppliedTags = ["Other tag"] }),
+            ("attributes", { $0.attributes = ["language": "fr"] }),
+            ("surface", { $0.surface = .page }),
+            ("entryID", { $0.entryID = "youtube:video:other" }),
+            ("creatorID", { $0.creatorID = "youtube:channel:other" }),
+            ("entryType", { $0.entryType = "short" }),
+            ("id", { $0.id = "other" }),
+            ("firstObservedWithinDay", { $0.firstObservedAtMilliseconds = 1 })
+        ]
+        for (field, edit) in edits {
+            let (root, file, initial, _) = try fixture()
+            defer { file.flushSynchronously(); try? FileManager.default.removeItem(at: root) }
+            var state = initial
+            state.workspaceCatalog.datasets[0].collectedEntries[0].text = "Saved text"
+            state.workspaceCatalog.datasets[0].collectedEntries[0].summary = "Saved summary"
+            state.workspaceCatalog.datasets[0].collectedEntries[0].canonicalURL = "https://example.test/a"
+            state.workspaceCatalog.datasets[0].collectedEntries[0].sourceIconURL = "https://yt3.googleusercontent.com/a.png"
+            state.workspaceCatalog.datasets[0].collectedEntries[0].sourceAliases = ["youtube:channel:alias"]
+            state.workspaceCatalog.datasets[0].collectedEntries[0].suppliedTags = ["Saved tag"]
+            state.workspaceCatalog.datasets[0].collectedEntries[0].attributes = ["language": "en"]
+            try file.save(state)
+            file.flushSynchronously()
+            edit(&state.workspaceCatalog.datasets[0].collectedEntries[0])
+            try file.save(state)
+            file.flushSynchronously()
+            let loaded = try LocalStateFile(url: file.url).load()
+            XCTAssertEqual(loaded.workspaceCatalog.datasets[0].collectedEntries,
+                           state.workspaceCatalog.datasets[0].collectedEntries, field)
+        }
+    }
+
+    func testCollectedPerEntryChangesSurviveWhenDayTotalsStayEqual() throws {
+        let (root, file, initial, _) = try fixture()
+        defer { file.flushSynchronously(); try? FileManager.default.removeItem(at: root) }
+        var state = initial
+        var second = state.workspaceCatalog.datasets[0].collectedEntries[0]
+        second.id = "second"
+        second.entryID = "youtube:video:second"
+        second.lastObservedAtMilliseconds = 10
+        second.observationCount = 3
+        state.workspaceCatalog.datasets[0].collectedEntries.append(second)
+        try file.save(state)
+        file.flushSynchronously()
+        state.workspaceCatalog.datasets[0].collectedEntries[0].lastObservedAtMilliseconds = 5
+        state.workspaceCatalog.datasets[0].collectedEntries[0].observationCount = 2
+        state.workspaceCatalog.datasets[0].collectedEntries[1].lastObservedAtMilliseconds = 5
+        state.workspaceCatalog.datasets[0].collectedEntries[1].observationCount = 2
+        try file.save(state)
+        file.flushSynchronously()
+        let loaded = try LocalStateFile(url: file.url).load()
+        XCTAssertEqual(loaded.workspaceCatalog.datasets[0].collectedEntries,
+                       state.workspaceCatalog.datasets[0].collectedEntries)
+    }
+
+    func testUnchangedCollectedMetadataDoesNotRewriteItsDayFile() throws {
+        let (root, file, initial, day) = try fixture()
+        defer { file.flushSynchronously(); try? FileManager.default.removeItem(at: root) }
+        var state = initial
+        state.workspaceCatalog.datasets[0].collectedEntries[0].attributes = ["language": "en", "category": "test"]
+        try file.save(state)
+        file.flushSynchronously()
+        // Rebuild the dictionary in another insertion order, then load through
+        // a new store too: neither operation changes the persisted entry.
+        state.workspaceCatalog.datasets[0].collectedEntries[0].attributes = ["category": "test", "language": "en"]
+        let original = try Data(contentsOf: day)
+        let marker = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.setAttributes([.modificationDate: marker], ofItemAtPath: day.path)
+        try file.save(state)
+        file.flushSynchronously()
+        let reloaded = LocalStateFile(url: file.url)
+        try reloaded.save(reloaded.load())
+        reloaded.flushSynchronously()
+        XCTAssertEqual(try Data(contentsOf: day), original)
+        let attributes = try FileManager.default.attributesOfItem(atPath: day.path)
+        XCTAssertEqual(attributes[.modificationDate] as? Date, marker)
+    }
+
+    func testLatestQueuedMetadataPersistsIndependentlyOfLaterCallerMutation() throws {
+        let (root, file, initial, _) = try fixture()
+        defer { file.flushSynchronously(); try? FileManager.default.removeItem(at: root) }
+        var state = initial
+        for index in 0..<20 {
+            state.workspaceCatalog.datasets[0].collectedEntries[0].title = String(format: "Queued title %02d", index)
+            try file.save(state)
+        }
+        let expected = state.workspaceCatalog.datasets[0].collectedEntries
+        state.workspaceCatalog.datasets[0].collectedEntries[0].title = "Unsaved caller edit"
+        file.flushSynchronously()
+        XCTAssertEqual(try LocalStateFile(url: file.url).load().workspaceCatalog.datasets[0].collectedEntries, expected)
+    }
+
     func testSaveRefusesSupportedSchemaWithUndecodableStatePayload() throws {
         let (root, file, state, _) = try fixture()
         defer { file.flushSynchronously(); try? FileManager.default.removeItem(at: root) }
