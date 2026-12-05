@@ -109,6 +109,9 @@ public enum LocalBackupError: Error, Equatable, LocalizedError, Sendable {
     case unsafeDirectory
     case backupDisabled
     case invalidOwnerCode
+    case invalidStoredOwnerCode
+    case ownerCodeUnavailable
+    case keychainLookup(OSStatus)
     case keychain(OSStatus)
 
     public var errorDescription: String? {
@@ -118,6 +121,8 @@ public enum LocalBackupError: Error, Equatable, LocalizedError, Sendable {
         case .unsafeDirectory: return "The backup folder cannot be a symbolic link."
         case .backupDisabled: return "Enable local backup mode before creating a snapshot."
         case .invalidOwnerCode: return "Use an owner code with at least eight characters."
+        case .invalidStoredOwnerCode: return "The saved local backup owner code is unreadable. Existing data was preserved."
+        case .ownerCodeUnavailable, .keychainLookup: return "The local backup owner code could not be read securely on this device. Restore access and try again."
         case .keychain: return "The local backup owner code could not be stored securely on this device."
         }
     }
@@ -214,7 +219,9 @@ public enum LocalBackupOwnerCodeStore {
     private static let productionService = "com.adamancia.vault-classifier.local-backup"
     private static let account = "owner-code-sha256"
 
-    public static var hasOwnerCode: Bool { loadVerifier(environment: .current) != nil }
+    public static var hasOwnerCode: Bool {
+        get throws { try loadVerifier(environment: .current) != nil }
+    }
 
     public static func setOwnerCode(_ code: String) throws {
         guard code.count >= 8 else { throw LocalBackupError.invalidOwnerCode }
@@ -229,8 +236,8 @@ public enum LocalBackupOwnerCodeStore {
         #endif
     }
 
-    public static func verifyOwnerCode(_ code: String) -> Bool {
-        guard let expected = loadVerifier(environment: .current) else { return false }
+    public static func verifyOwnerCode(_ code: String) throws -> Bool {
+        guard let expected = try loadVerifier(environment: .current) else { return false }
         let actual = Data(SHA256.hash(data: Data(code.utf8)))
         guard actual.count == expected.count else { return false }
         return zip(actual, expected).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
@@ -271,13 +278,49 @@ public enum LocalBackupOwnerCodeStore {
 
     #endif
 
-    private static func loadVerifier(environment: VaultRuntimeEnvironment) -> Data? {
-        #if os(Windows)
-        guard let directory = try? environment.classifierSupportDirectoryURL(),
-              let encrypted = try? Data(contentsOf: directory.appendingPathComponent("backup-owner-verifier.dpapi")),
-              let verifier = try? VaultPrivateFile.protectedData(encrypted, decrypt: true),
-              verifier.count == 32 else { return nil }
+    /// Shared by current-user DPAPI loading and portable failure tests. A failed
+    /// read/decryption is unavailable storage, never proof that no code exists.
+    static func loadProtectedVerifier(
+        at url: URL,
+        read: (URL) throws -> Data = { try Data(contentsOf: $0) },
+        decrypt: (Data) throws -> Data
+    ) throws -> Data? {
+        let encrypted: Data
+        do { encrypted = try read(url) }
+        catch {
+            let failure = error as NSError
+            if failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError { return nil }
+            throw LocalBackupError.ownerCodeUnavailable
+        }
+        let verifier: Data
+        do { verifier = try decrypt(encrypted) }
+        catch { throw LocalBackupError.ownerCodeUnavailable }
+        return try validatedVerifier(verifier)
+    }
+
+    private static func validatedVerifier(_ value: Any?) throws -> Data {
+        guard let verifier = value as? Data, verifier.count == 32 else {
+            throw LocalBackupError.invalidStoredOwnerCode
+        }
         return verifier
+    }
+
+    #if canImport(Security)
+    static func keychainVerifier(status: OSStatus, value: Any?) throws -> Data? {
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw LocalBackupError.keychainLookup(status) }
+        return try validatedVerifier(value)
+    }
+    #endif
+
+    private static func loadVerifier(environment: VaultRuntimeEnvironment) throws -> Data? {
+        #if os(Windows)
+        let directory: URL
+        do { directory = try environment.classifierSupportDirectoryURL() }
+        catch { throw LocalBackupError.ownerCodeUnavailable }
+        return try loadProtectedVerifier(at: directory.appendingPathComponent("backup-owner-verifier.dpapi")) {
+            try VaultPrivateFile.protectedData($0, decrypt: true)
+        }
         #else
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
@@ -287,8 +330,8 @@ public enum LocalBackupOwnerCodeStore {
             kSecMatchLimit: kSecMatchLimitOne,
         ]
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return try keychainVerifier(status: status, value: result)
         #endif
     }
 }

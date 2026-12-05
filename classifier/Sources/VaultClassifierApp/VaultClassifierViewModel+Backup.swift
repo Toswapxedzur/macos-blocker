@@ -2,16 +2,49 @@ import Foundation
 import VaultClassifierCore
 import VaultClassifierBridge
 
+/// Keeps headless fixtures away from real credentials and lets failures cross
+/// the same boundary as the platform store used by the normal app.
+struct BackupOwnerCodeAccess {
+    var exists: () throws -> Bool
+    var set: (String) throws -> Void
+    var verify: (String) throws -> Bool
+
+    static let live = Self(
+        exists: { try LocalBackupOwnerCodeStore.hasOwnerCode },
+        set: { try LocalBackupOwnerCodeStore.setOwnerCode($0) },
+        verify: { try LocalBackupOwnerCodeStore.verifyOwnerCode($0) }
+    )
+    static let unavailable = Self(
+        exists: { throw LocalBackupError.ownerCodeUnavailable },
+        set: { _ in throw LocalBackupError.ownerCodeUnavailable },
+        verify: { _ in throw LocalBackupError.ownerCodeUnavailable }
+    )
+}
+
 // Local encrypted backups: owner code, unlock, configuration and on-demand snapshots.
 // Split out of VaultClassifierApp.swift (CLASSIFIER-INDEPENDENCE §7, Phase 5):
 // same type, same behaviour — pinned by ViewModelCharacterizationTests.
 @MainActor
 extension VaultClassifierViewModel {
+    /// Status inspection cannot grant or revoke the existing app-session lock.
+    /// Startup contains this error in backup state so unrelated tagging starts.
+    func refreshBackupOwnerCodeStatus(reportIssue: Bool = true) {
+        do {
+            hasBackupOwnerCode = try backupOwnerCodeAccess.exists()
+            backupOwnerCodeIssue = nil
+        } catch {
+            hasBackupOwnerCode = nil
+            backupOwnerCodeIssue = error.localizedDescription
+        }
+        if reportIssue { issue = backupOwnerCodeIssue }
+    }
+
     func setBackupOwnerCode() {
         do {
-            try LocalBackupOwnerCodeStore.setOwnerCode(backupOwnerCode)
+            try backupOwnerCodeAccess.set(backupOwnerCode)
             backupOwnerCode = ""
             hasBackupOwnerCode = true
+            backupOwnerCodeIssue = nil
             backupUnlocked = true
             backupNotice = "Backup controls are unlocked for this app session."
             issue = nil
@@ -22,16 +55,27 @@ extension VaultClassifierViewModel {
     }
 
     func unlockBackupMode() {
-        guard LocalBackupOwnerCodeStore.verifyOwnerCode(backupOwnerCode) else {
+        do {
+            let matches = try backupOwnerCodeAccess.verify(backupOwnerCode)
+            backupOwnerCodeIssue = nil
+            guard matches else {
+                backupUnlocked = false
+                backupNotice = nil
+                issue = "The local backup owner code did not match."
+                return
+            }
+            backupOwnerCode = ""
+            hasBackupOwnerCode = true
+            backupUnlocked = true
+            backupNotice = "Backup controls are unlocked for this app session."
+            issue = nil
+        } catch {
             backupUnlocked = false
             backupNotice = nil
-            issue = "The local backup owner code did not match."
-            return
+            hasBackupOwnerCode = nil
+            backupOwnerCodeIssue = error.localizedDescription
+            issue = backupOwnerCodeIssue
         }
-        backupOwnerCode = ""
-        backupUnlocked = true
-        backupNotice = "Backup controls are unlocked for this app session."
-        issue = nil
     }
 
     func saveBackupConfiguration() {

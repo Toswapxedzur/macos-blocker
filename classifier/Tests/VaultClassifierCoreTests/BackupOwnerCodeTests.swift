@@ -13,6 +13,25 @@ final class BackupOwnerCodeTests: XCTestCase {
     private let oldVerifier = Data(repeating: 1, count: 32)
     private let newVerifier = Data(repeating: 2, count: 32)
 
+    func testLookupDistinguishesConfirmedAbsenceFromUnavailableStorage() throws {
+        XCTAssertNil(try LocalBackupOwnerCodeStore.keychainVerifier(status: errSecItemNotFound, value: nil))
+        XCTAssertEqual(try LocalBackupOwnerCodeStore.keychainVerifier(status: errSecSuccess, value: oldVerifier), oldVerifier)
+        for status in [errSecAuthFailed, errSecInteractionNotAllowed, errSecNotAvailable] {
+            XCTAssertThrowsError(try LocalBackupOwnerCodeStore.keychainVerifier(status: status, value: nil)) {
+                XCTAssertEqual($0 as? LocalBackupError, .keychainLookup(status))
+            }
+        }
+    }
+
+    func testSuccessfulLookupWithMalformedVerifierIsNotAbsence() {
+        let malformedValues: [Any?] = [nil, "wrong-type", Data(), Data(repeating: 1, count: 31), Data(repeating: 1, count: 33)]
+        for value in malformedValues {
+            XCTAssertThrowsError(try LocalBackupOwnerCodeStore.keychainVerifier(status: errSecSuccess, value: value)) {
+                XCTAssertEqual($0 as? LocalBackupError, .invalidStoredOwnerCode)
+            }
+        }
+    }
+
     func testReplacementPreservesExistingAccessAttributes() throws {
         var item = identity
         item[kSecValueData] = oldVerifier

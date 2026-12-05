@@ -23,7 +23,11 @@ extension VaultClassifierViewModel {
             "maximumConcurrentTaggingRequests": state?.settings.maximumConcurrentTaggingRequests ?? ClassifierSettings.defaultMaximumConcurrentTaggingRequests,
         ]
         let backupPayload: [String: Any] = [
-            "hasOwnerCode": hasBackupOwnerCode,
+            // Null is unavailable/unknown, never a claim that no verifier exists.
+            "hasOwnerCode": hasBackupOwnerCode.map { $0 as Any } ?? NSNull(),
+            "ownerCodeStatus": hasBackupOwnerCode.map { $0 ? "present" : "missing" }
+                ?? (backupOwnerCodeIssue == nil ? "unknown" : "unavailable"),
+            "ownerCodeIssue": backupOwnerCodeIssue ?? NSNull(),
             "unlocked": backupUnlocked,
             "enabled": backupEnabled,
             "directory": backupDirectory,
@@ -359,6 +363,7 @@ extension VaultClassifierViewModel {
             case "saveClassifierTypeTagging":
                 let input = try Self.parseClassifierTypeTaggingWebInput(data)
                 saveClassifierTypeTagging(typeID: input.typeID, settings: input.settings)
+            case "refreshBackupOwnerCode": refreshBackupOwnerCodeStatus()
             case "setBackupOwnerCode":
                 backupOwnerCode = try webString(data, key: "ownerCode", limit: 512)
                 setBackupOwnerCode()

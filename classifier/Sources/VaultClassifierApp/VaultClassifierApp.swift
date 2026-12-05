@@ -92,7 +92,9 @@ final class VaultClassifierViewModel: ObservableObject {
     @Published var backupOwnerCode = ""
     @Published var backupDirectory = ""
     @Published var backupEnabled = false
-    @Published var hasBackupOwnerCode = false
+    @Published var hasBackupOwnerCode: Bool?
+    @Published var backupOwnerCodeIssue: String?
+    var backupOwnerCodeAccess = BackupOwnerCodeAccess.live
     @Published var backupUnlocked = false
     @Published var backupNotice: String?
     /// Web actions normally receive a synchronous state refresh. Native sheets
@@ -177,7 +179,7 @@ final class VaultClassifierViewModel: ObservableObject {
             self.classificationFailureStore = failureStore
             self.failedCloudClassifications = failureStore.load(coordinator: coordinator)
             loadBackupConfiguration(from: coordinator.snapshot().backupConfiguration)
-            self.hasBackupOwnerCode = LocalBackupOwnerCodeStore.hasOwnerCode
+            refreshBackupOwnerCodeStatus(reportIssue: false)
             let sharedHubClient = SharedHubClient()
             self.sharedHubClient = sharedHubClient
             VaultDevLog.shared.log("app", "launch", ["hub": SharedBrowserBridgeProtocol.address])
@@ -208,7 +210,8 @@ final class VaultClassifierViewModel: ObservableObject {
     /// app-support directory, the Keychain, the local hub, the GGUF engine, the
     /// network or the startup migrations. The coordinator runs on the stub LLM,
     /// so `webSnapshot()` / `performWebAction` can be characterised exactly.
-    init(headlessVaultDirectory vaultDirectory: URL) throws {
+    init(headlessVaultDirectory vaultDirectory: URL, backupOwnerCodeAccess: BackupOwnerCodeAccess = .unavailable) throws {
+        self.backupOwnerCodeAccess = backupOwnerCodeAccess
         let package = try SeedPackageLoader.bundled()
         let collectionDiagnostics = CollectionDiagnosticsStore(fileURL: vaultDirectory.appendingPathComponent("collection-diagnostics.json"))
         self.collectionDiagnostics = collectionDiagnostics
@@ -226,6 +229,7 @@ final class VaultClassifierViewModel: ObservableObject {
         self.classificationFailureStore = failureStore
         self.failedCloudClassifications = failureStore.load(coordinator: coordinator)
         loadBackupConfiguration(from: coordinator.snapshot().backupConfiguration)
+        refreshBackupOwnerCodeStatus(reportIssue: false)
     }
 
     @discardableResult
