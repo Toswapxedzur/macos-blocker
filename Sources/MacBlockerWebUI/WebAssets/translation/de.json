@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "Das Protokoll ist ausgelastet. Versuchen Sie es erneut, sobald der aktuelle Vorgang abgeschlossen ist.",
   "native.log.errorNotReady": "Das Protokoll ist noch nicht bereit. Versuchen Sie es erneut, sobald Vault vollständig geladen ist.",
   "native.log.errorRead": "Das gespeicherte Protokoll konnte nicht gelesen werden.",
-  "native.log.errorClear": "Das gespeicherte Protokoll konnte nicht geleert werden."
+  "native.log.errorClear": "Das gespeicherte Protokoll konnte nicht geleert werden.",
+  "activity.storageUnavailable": "Aktivitätsdaten konnten nicht gelesen oder gespeichert werden. Vorhandene Dateien wurden beibehalten. Stellen Sie den Zugriff oder ein Backup wieder her oder verwenden Sie eine kompatible Vault-Version und versuchen Sie es erneut."
 }

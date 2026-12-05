@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "Günlük meşgul. Geçerli işlem tamamlandıktan sonra yeniden deneyin.",
   "native.log.errorNotReady": "Günlük henüz hazır değil. Vault yüklemeyi tamamladıktan sonra yeniden deneyin.",
   "native.log.errorRead": "Kaydedilmiş günlük okunamadı.",
-  "native.log.errorClear": "Kaydedilmiş günlük temizlenemedi."
+  "native.log.errorClear": "Kaydedilmiş günlük temizlenemedi.",
+  "activity.storageUnavailable": "Etkinlik verileri okunamadı veya kaydedilemedi. Mevcut dosyalar korundu. Erişimi ya da bir yedeği geri yükleyin veya uyumlu bir Vault sürümü kullanıp yeniden deneyin."
 }

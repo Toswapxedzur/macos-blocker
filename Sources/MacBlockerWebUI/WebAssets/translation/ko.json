@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "로그가 사용 중입니다. 현재 작업이 끝난 후 다시 시도하세요.",
   "native.log.errorNotReady": "로그가 아직 준비되지 않았습니다. Vault 로딩이 끝난 후 다시 시도하세요.",
   "native.log.errorRead": "저장된 로그를 읽지 못했습니다.",
-  "native.log.errorClear": "저장된 로그를 지우지 못했습니다."
+  "native.log.errorClear": "저장된 로그를 지우지 못했습니다.",
+  "activity.storageUnavailable": "활동 데이터를 읽거나 저장할 수 없습니다. 기존 파일은 보존되었습니다. 접근 권한이나 백업을 복원하거나 호환되는 Vault 버전을 사용한 후 다시 시도하세요."
 }

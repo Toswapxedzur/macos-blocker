@@ -1,5 +1,12 @@
 # Mac Vault Activity UI regressions
 
+`activity-storage-failure.js` checks visible and announced saved-file refusals,
+late history/member status updates without request loops, retained history and
+Recording state, one explicit retry, and warning removal after recovery. Its
+entry point is `runActivityStorageFailureTests()` in the existing Activity fixture.
+On Mini2, use the existing main browser/profile: the older headless launcher below
+creates a separate context and does not satisfy the December5 owner restriction.
+
 `activity-lists.js` loads the production Activity renderer into the existing
 isolated Classifier Web UI fixture with synthetic groups, usage and content.
 It verifies growing lists remain reachable inside bounded viewports.

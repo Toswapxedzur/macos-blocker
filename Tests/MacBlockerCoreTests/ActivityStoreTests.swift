@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import MacBlockerCore
 
 final class ActivityStoreTests: XCTestCase {
@@ -434,6 +435,83 @@ final class ActivityStoreTests: XCTestCase {
         }
         XCTAssertEqual(settings.retentionDays, 365)
     }
+    func testStorageRefusalsSurviveOtherHealthyReadsAndRecoverPerFile() throws {
+        let s = store(now: day("2026-10-13T12:00:00Z"))
+        XCTAssertNotNil(s.saveSettings(ActivitySettings()))
+        let group = ActivityGroup(id: "retained", name: "Retained", merge: false, members: [])
+        guard case .success = s.saveGroup(group) else { return XCTFail("Seed group") }
+        let settingsURL = root.appendingPathComponent("settings.json")
+        let groupsURL = root.appendingPathComponent("groups.json")
+        let settings = try Data(contentsOf: settingsURL), groups = try Data(contentsOf: groupsURL)
+        let future = Data(#"{"storageMetadata":{"format":"activity.settings","schemaVersion":99,"product":"mac","writtenByAppVersion":"4.0.3"},"value":{"retained":"future"}}"#.utf8)
+        let malformed = Data("{".utf8)
+        try future.write(to: settingsURL); try malformed.write(to: groupsURL)
+        _ = s.loadSettings(); _ = s.groups()
+        XCTAssertNil(s.updateSettings { $0.setEnabled(true, for: .appUsage) })
+        XCTAssertEqual(try Data(contentsOf: settingsURL), future)
+        XCTAssertEqual(try Data(contentsOf: groupsURL), malformed)
+        XCTAssertNotNil(s.storageIssue)
+        try settings.write(to: settingsURL)
+        XCTAssertNotNil(s.updateSettings { $0.setEnabled(false, for: .appUsage) })
+        XCTAssertNotNil(s.storageIssue, "Repairing settings cannot clear a different refused file")
+        try groups.write(to: groupsURL)
+        XCTAssertEqual(s.groups().map(\.id), ["retained"])
+        XCTAssertNil(s.storageIssue)
+    }
+
+    func testReadableOldSettingsDoNotHideFailedAtomicWriteUntilSuccessfulRetry() throws {
+        guard geteuid() != 0 else { throw XCTSkip("Permission refusal requires an unprivileged user") }
+        let s = store(now: day("2026-10-13T12:00:00Z"))
+        XCTAssertNotNil(s.saveSettings(ActivitySettings()))
+        let file = root.appendingPathComponent("settings.json"), bytes = try Data(contentsOf: root.appendingPathComponent("settings.json"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
+        XCTAssertNil(s.updateSettings { $0.setEnabled(true, for: .webVisit) })
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        XCTAssertFalse(s.loadSettings().isEnabled(.webVisit))
+        _ = s.groups()
+        XCTAssertNotNil(s.storageIssue, "The page rereads old settings immediately after a refused write")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        XCTAssertNotNil(s.updateSettings { $0.setEnabled(true, for: .webVisit) })
+        XCTAssertNil(s.storageIssue)
+        XCTAssertTrue(s.loadSettings().isEnabled(.webVisit))
+    }
+
+    func testInaccessibleSettingsDoNotBecomeAnEmptyHealthyStore() throws {
+        guard geteuid() != 0 else { throw XCTSkip("Permission refusal requires an unprivileged user") }
+        let s = store(now: day("2026-10-13T12:00:00Z"))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("settings.json"), malformed = Data("{".utf8)
+        try malformed.write(to: file)
+        _ = s.loadSettings()
+        XCTAssertNotNil(s.storageIssue)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
+        _ = s.loadSettings()
+        XCTAssertNotNil(s.storageIssue, "An unsearchable ancestor is not evidence of file absence")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        XCTAssertEqual(try Data(contentsOf: file), malformed)
+        try FileManager.default.removeItem(at: file)
+        _ = s.loadSettings()
+        XCTAssertNil(s.storageIssue, "A confirmed missing optional settings file is a healthy fresh store")
+    }
+
+    func testRetentionSurfacesFutureRecordRefusalAndExplicitDeletionClearsIt() throws {
+        let s = store(now: day("2026-10-13T12:00:00Z"))
+        let folder = root.appendingPathComponent("app-usage")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("2025-01-01.json")
+        let future = Data(#"{"storageMetadata":{"format":"activity.records.app-usage","schemaVersion":99,"product":"mac","writtenByAppVersion":"4.0.3"},"value":[]}"#.utf8)
+        try future.write(to: file)
+        s.prune(settings: allEnabled())
+        XCTAssertEqual(try Data(contentsOf: file), future)
+        _ = s.loadSettings(); _ = s.groups()
+        XCTAssertNotNil(s.storageIssue)
+        s.delete(category: .appUsage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(s.storageIssue, "An explicitly deleted refused file no longer blocks recovery")
+    }
+
     func testCompatibleAlphaActivityMigratesOnceAndFutureSettingsStayUnchanged() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

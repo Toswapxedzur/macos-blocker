@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "Het logboek is bezet. Probeer het opnieuw nadat de huidige bewerking is voltooid.",
   "native.log.errorNotReady": "Het logboek is nog niet gereed. Probeer het opnieuw nadat Vault is geladen.",
   "native.log.errorRead": "Het opgeslagen logboek kon niet worden gelezen.",
-  "native.log.errorClear": "Het opgeslagen logboek kon niet worden gewist."
+  "native.log.errorClear": "Het opgeslagen logboek kon niet worden gewist.",
+  "activity.storageUnavailable": "Activiteitsgegevens konden niet worden gelezen of opgeslagen. Bestaande bestanden zijn behouden. Herstel de toegang of een back-up, of gebruik een compatibele Vault-versie en probeer het opnieuw."
 }

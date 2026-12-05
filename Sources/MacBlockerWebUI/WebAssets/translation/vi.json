@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "Nhật ký đang bận. Hãy thử lại sau khi thao tác hiện tại hoàn tất.",
   "native.log.errorNotReady": "Nhật ký chưa sẵn sàng. Hãy thử lại sau khi Vault tải xong.",
   "native.log.errorRead": "Không thể đọc nhật ký đã lưu.",
-  "native.log.errorClear": "Không thể xóa nhật ký đã lưu."
+  "native.log.errorClear": "Không thể xóa nhật ký đã lưu.",
+  "activity.storageUnavailable": "Không thể đọc hoặc lưu dữ liệu hoạt động. Các tệp hiện có đã được giữ nguyên. Khôi phục quyền truy cập hoặc bản sao lưu, hoặc dùng phiên bản Vault tương thích rồi thử lại."
 }

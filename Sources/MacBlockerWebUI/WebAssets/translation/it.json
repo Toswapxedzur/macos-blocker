@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "Il registro è occupato. Riprova al termine dell’operazione in corso.",
   "native.log.errorNotReady": "Il registro non è ancora pronto. Riprova quando Vault ha terminato il caricamento.",
   "native.log.errorRead": "Impossibile leggere il registro salvato.",
-  "native.log.errorClear": "Impossibile svuotare il registro salvato."
+  "native.log.errorClear": "Impossibile svuotare il registro salvato.",
+  "activity.storageUnavailable": "Impossibile leggere o salvare i dati delle attività. I file esistenti sono stati conservati. Ripristina l’accesso o un backup, oppure usa una versione compatibile di Vault e riprova."
 }

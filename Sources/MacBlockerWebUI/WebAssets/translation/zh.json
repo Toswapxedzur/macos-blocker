@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "日志正忙。请在当前操作完成后重试。",
   "native.log.errorNotReady": "日志尚未就绪。请在 Vault 加载完成后重试。",
   "native.log.errorRead": "无法读取已保存的日志。",
-  "native.log.errorClear": "无法清空已保存的日志。"
+  "native.log.errorClear": "无法清空已保存的日志。",
+  "activity.storageUnavailable": "无法读取或保存活动数据。现有文件已保留。请恢复访问权限或备份，或使用兼容的 Vault 版本，然后重试。"
 }

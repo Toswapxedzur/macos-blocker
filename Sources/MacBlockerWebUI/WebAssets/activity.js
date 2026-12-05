@@ -30,6 +30,7 @@
     "</nav>",
     '<div class="vui-topbar-links"><button type="button" class="secondary" id="activityManualButton" data-i18n="manual.title">User manual</button><button type="button" class="secondary" id="activitySettingsButton" data-i18n="settings.button">Settings</button></div>',
     "</header>",
+    '<p id="activityStorageIssue" class="storage-issue" role="alert" hidden></p>',
     '<main><div class="page" id="page"><p class="empty">Loading…</p></div></main>'
   ].join("");
   scope.getElementById("activitySettingsButton").addEventListener("click", function () { window.VaultSettings.open(); });
@@ -42,6 +43,7 @@
     { id: "contentWatched", key: "content-watched", title: "Content" }
   ];
   var snapshot = null;       // the Usage range's snapshot (and groups, settings)
+  var storageUnavailable = false;
   var contentSnap = null;    // the Content range's snapshot
   var usageItemsShown = [];  // the Usage rows (merge groups folded in)
   var usageItemsRaw = [];    // the same before folding (a group's members)
@@ -1842,11 +1844,19 @@
     return !document.body.dataset.scene || document.body.dataset.scene === "activity";
   }
 
+  function renderStorageStatus() {
+    var storageStatus = scope.getElementById("activityStorageIssue");
+    var storageMessage = storageUnavailable ? at("storageUnavailable", "Activity data could not be read or saved. Existing files were preserved. Restore access or a backup, or use a compatible Vault version, then try again.") : "";
+    if (storageStatus.hidden !== !storageUnavailable) storageStatus.hidden = !storageUnavailable;
+    if (storageStatus.textContent !== storageMessage) storageStatus.textContent = storageMessage;
+  }
+
   function render() {
     // Hidden scenes report zero scroll offsets. Keep their DOM until the
     // native scene-shown refresh, so a background snapshot cannot erase the
     // user's place (or consume the initial newest-day positioning).
     if (!sceneVisible()) return false;
+    renderStorageStatus();
     var page = scope.getElementById("page");
     var pageScroller = page.parentNode;
     var pagePosition = [pageScroller.scrollLeft, pageScroller.scrollTop];
@@ -2040,9 +2050,17 @@
   scope.addEventListener("keydown", function (e) { if (e.key === "Escape") closePicker(); });
   scope.getElementById("page").parentNode.addEventListener("scroll", closePicker);
 
-  window.activityApply = function (data, iconMap, facts, feeds, tags, content) {
+  // Older history and member lookups can discover a failure after the main
+  // snapshot. Updating only the status must not request history again.
+  window.activityStorageStatus = function (unavailable) {
+    storageUnavailable = unavailable === true;
+    renderStorageStatus();
+  };
+
+  window.activityApply = function (data, iconMap, facts, feeds, tags, content, unavailable) {
     closePicker();
     snapshot = data;
+    storageUnavailable = unavailable === true;
     contentSnap = content || data;
     platformFeeds = feeds || {};
     tagNodes = tags || [];

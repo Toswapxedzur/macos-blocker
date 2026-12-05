@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "Dziennik jest zajęty. Spróbuj ponownie po zakończeniu bieżącej operacji.",
   "native.log.errorNotReady": "Dziennik nie jest jeszcze gotowy. Spróbuj ponownie po zakończeniu ładowania Vault.",
   "native.log.errorRead": "Nie udało się odczytać zapisanego dziennika.",
-  "native.log.errorClear": "Nie udało się wyczyścić zapisanego dziennika."
+  "native.log.errorClear": "Nie udało się wyczyścić zapisanego dziennika.",
+  "activity.storageUnavailable": "Nie można odczytać ani zapisać danych aktywności. Istniejące pliki zostały zachowane. Przywróć dostęp lub kopię zapasową albo użyj zgodnej wersji Vault i spróbuj ponownie."
 }

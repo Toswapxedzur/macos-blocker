@@ -4,6 +4,8 @@
 /* The scene's mount stands where the page's body used to. */
 #activity { display: flex; flex-direction: column; height: 100%; padding: 10px 12px; }
 main { flex: 1; min-height: 0; overflow: auto; }
+.storage-issue { flex: none; margin: 0 0 10px; padding: 9px 12px; border-radius: var(--vui-radius-sm); background: var(--vui-danger-soft); color: var(--vui-text); font-weight: 600; }
+.storage-issue[hidden] { display: none; }
 .page { max-width: 1320px; margin: 0 auto; }
 .page { display: flex; flex-direction: column; gap: 12px; }
 .panel { background: rgba(255, 255, 255, 0.92); border-radius: 16px; box-shadow: var(--vui-panel-shadow); padding: 12px; }

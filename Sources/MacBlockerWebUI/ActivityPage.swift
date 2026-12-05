@@ -239,7 +239,10 @@ public final class ActivityPage: NSObject, WKScriptMessageHandler {
                   let platformsData = try? JSONSerialization.data(withJSONObject: platforms),
                   let platformsJSON = String(data: platformsData, encoding: .utf8),
                   let tagsJSON = Self.json(tags) else { return }
-            webView.evaluateJavaScript("window.activityApply(\(json), \(iconsJSON), \(factsJSON), \(platformsJSON), \(tagsJSON), \(contentJSON));", completionHandler: nil)
+            // Only the failure status crosses into the renderer. Stored values,
+            // file paths and decoder diagnostics are not display content.
+            let storageUnavailable = store.storageIssue != nil
+            webView.evaluateJavaScript("window.activityApply(\(json), \(iconsJSON), \(factsJSON), \(platformsJSON), \(tagsJSON), \(contentJSON), \(storageUnavailable));", completionHandler: nil)
         }
     }
 
@@ -267,7 +270,8 @@ public final class ActivityPage: NSObject, WKScriptMessageHandler {
                 return data.flatMap { String(data: $0, encoding: .utf8) }
             }.value
             guard let self, self.loaded, self.historyRevisions[section] == revision, let json else { return }
-            self.webView?.evaluateJavaScript("window.activityHistory && window.activityHistory(\(requestJSON), \(json));", completionHandler: nil)
+            let storageUnavailable = store.storageIssue != nil
+            self.webView?.evaluateJavaScript("window.activityStorageStatus(\(storageUnavailable)); window.activityHistory && window.activityHistory(\(requestJSON), \(json));", completionHandler: nil)
         }
     }
 
@@ -328,7 +332,8 @@ public final class ActivityPage: NSObject, WKScriptMessageHandler {
             guard let data = try? JSONEncoder().encode(items), let json = String(data: data, encoding: .utf8),
                   let iconsData = try? JSONSerialization.data(withJSONObject: icons),
                   let iconsJSON = String(data: iconsData, encoding: .utf8) else { return }
-            webView.evaluateJavaScript("window.activityKnownItems && window.activityKnownItems(\(json), \(iconsJSON));", completionHandler: nil)
+            let storageUnavailable = store.storageIssue != nil
+            webView.evaluateJavaScript("window.activityStorageStatus(\(storageUnavailable)); window.activityKnownItems && window.activityKnownItems(\(json), \(iconsJSON));", completionHandler: nil)
         }
     }
 

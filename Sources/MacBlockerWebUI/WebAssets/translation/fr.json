@@ -1384,5 +1384,6 @@
   "native.log.errorBusy": "Le journal est occupé. Réessayez une fois l’opération en cours terminée.",
   "native.log.errorNotReady": "Le journal n’est pas prêt. Réessayez une fois le chargement de Vault terminé.",
   "native.log.errorRead": "Impossible de lire le journal enregistré.",
-  "native.log.errorClear": "Impossible d’effacer le journal enregistré."
+  "native.log.errorClear": "Impossible d’effacer le journal enregistré.",
+  "activity.storageUnavailable": "Impossible de lire ou d’enregistrer les données d’activité. Les fichiers existants ont été conservés. Rétablissez l’accès ou une sauvegarde, ou utilisez une version compatible de Vault, puis réessayez."
 }
