@@ -75,7 +75,8 @@ extension LocalClassifierCoordinator {
                 correctTagIDs: uniqueTagIDs,
                 note: note
             )
-            state.workspaceCatalog.appendCorrectionExample(example)
+            var next = state
+            next.workspaceCatalog.appendCorrectionExample(example)
             // This video's correction remains authoritative. For future uncached
             // items in the same group, the dormant evaluation path can include
             // corrected titles and final tags as examples. The live prompt does
@@ -87,7 +88,7 @@ extension LocalClassifierCoordinator {
                 platformID: platformID,
                 entryID: entryID
             )
-            state.workspaceCatalog.upsertVideoClassification(.init(
+            next.workspaceCatalog.upsertVideoClassification(.init(
                 id: previous?.id ?? UUID().uuidString,
                 classifierTypeID: classifierTypeID,
                 platformID: platformID,
@@ -100,7 +101,8 @@ extension LocalClassifierCoordinator {
                 modelVersion: previous?.modelVersion ?? "human-correction-v1",
                 createdAtMilliseconds: previous?.createdAtMilliseconds ?? WorkspaceCatalog.now()
             ))
-            try stateFile.save(state)
+            try stateFile.save(next)
+            state = next
             let types = Self.orderedTypes(for: platformID, in: state.workspaceCatalog)
             return (
                 Self.videoTagsProjection(
@@ -210,14 +212,17 @@ extension LocalClassifierCoordinator {
         guard WorkspaceCatalog.isValidCollectedEntry(collected) else {
             throw WorkspaceCatalogError.invalidCollectedEntry(collected.id)
         }
-        let inserted = state.workspaceCatalog.datasets[datasetIndex].upsertCollectedEntry(collected)
+        var next = state
+        let inserted = next.workspaceCatalog.datasets[datasetIndex].upsertCollectedEntry(collected)
         // Each platform's Keep, applied at most hourly while collecting.
         let now = WorkspaceCatalog.now()
-        if now - lastCollectionPrune > 3_600_000 {
-            lastCollectionPrune = now
-            state.workspaceCatalog.pruneCollectedEntries(nowMilliseconds: now)
+        let shouldPrune = now - lastCollectionPrune > 3_600_000
+        if shouldPrune {
+            next.workspaceCatalog.pruneCollectedEntries(nowMilliseconds: now)
         }
-        try stateFile.save(state)
+        try stateFile.save(next)
+        state = next
+        if shouldPrune { lastCollectionPrune = now }
         return inserted
     }
 

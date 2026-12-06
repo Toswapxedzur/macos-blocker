@@ -18,8 +18,10 @@ extension LocalClassifierCoordinator {
         lock.lock()
         defer { lock.unlock() }
         if let configuration, configuration.isEnabled { _ = try configuration.directoryURL() }
-        state.backupConfiguration = configuration
-        try stateFile.save(state)
+        var next = state
+        next.backupConfiguration = configuration
+        try stateFile.save(next)
+        state = next
     }
 
     public func updateWorkspaceCatalog(_ catalog: WorkspaceCatalog) throws {
@@ -28,8 +30,10 @@ extension LocalClassifierCoordinator {
         var reconciled = catalog
         reconciled.reconcileClassifierTypes()
         try reconciled.validate()
-        state.workspaceCatalog = reconciled
-        try stateFile.save(state)
+        var next = state
+        next.workspaceCatalog = reconciled
+        try stateFile.save(next)
+        state = next
     }
 
 }

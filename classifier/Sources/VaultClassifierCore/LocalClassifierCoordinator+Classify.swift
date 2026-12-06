@@ -195,20 +195,22 @@ extension LocalClassifierCoordinator {
         }
         let saved = try lock.withLock { () -> WorkspaceCatalog in
             try shutdownSignal.checkCancellation()
-            let activeIDs = state.settings.classificationEnabled
-                ? Set(state.workspaceCatalog.classifierTypes.filter { !$0.isPaused }.map(\.id)) : []
+            var next = state
+            let activeIDs = next.settings.classificationEnabled
+                ? Set(next.workspaceCatalog.classifierTypes.filter { !$0.isPaused }.map(\.id)) : []
             for classification in classifications where activeIDs.contains(classification.classifierTypeID) {
                 if let original = catalog.classifierTypes.first(where: { $0.id == classification.classifierTypeID }),
-                   let current = state.workspaceCatalog.classifierTypes.first(where: { $0.id == classification.classifierTypeID }),
+                   let current = next.workspaceCatalog.classifierTypes.first(where: { $0.id == classification.classifierTypeID }),
                    (original.classificationProvider != current.classificationProvider
                     || original.chatGPT != current.chatGPT || original.apiKey != current.apiKey || original.tagging != current.tagging
                     || original.treeRevision != current.treeRevision) { throw CancellationError() }
-                if state.workspaceCatalog.videoClassification(classifierTypeID: classification.classifierTypeID, platformID: classification.platformID, entryID: classification.entryID)?.source == .humanCorrected,
+                if next.workspaceCatalog.videoClassification(classifierTypeID: classification.classifierTypeID, platformID: classification.platformID, entryID: classification.entryID)?.source == .humanCorrected,
                    classification.source != .humanCorrected { continue }
-                state.workspaceCatalog.upsertVideoClassification(classification)
+                next.workspaceCatalog.upsertVideoClassification(classification)
             }
-            try stateFile.save(state)
-            return state.workspaceCatalog
+            try stateFile.save(next)
+            state = next
+            return next.workspaceCatalog
         }
 
         var projections: [String: VideoTagsProjection] = [:]

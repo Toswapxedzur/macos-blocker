@@ -58,13 +58,15 @@ extension LocalClassifierCoordinator {
                 )
             }
         }
-        if let current = state.activeModelIdentity, current.kind == .signedPackage {
-            state.rememberSignedIdentityForRollback(current)
+        var next = state
+        if let current = next.activeModelIdentity, current.kind == .signedPackage {
+            next.rememberSignedIdentityForRollback(current)
         }
-        state.activeModelIdentity = identity
-        if disposition == .forward { state.highestAcceptedSignedRelease = stamp }
-        state.rememberSignedIdentityForRollback(identity)
-        try stateFile.save(state)
+        next.activeModelIdentity = identity
+        if disposition == .forward { next.highestAcceptedSignedRelease = stamp }
+        next.rememberSignedIdentityForRollback(identity)
+        try stateFile.save(next)
+        state = next
         activeVerifiedPackage = verifiedPackage.seedPackage
     }
 }
