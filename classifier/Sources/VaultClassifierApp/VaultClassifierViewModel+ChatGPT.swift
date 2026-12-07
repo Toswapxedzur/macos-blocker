@@ -95,6 +95,7 @@ extension VaultClassifierViewModel {
         guard let coordinator else { throw CloudClassificationError.notConfigured }
         var catalog = coordinator.snapshot().workspaceCatalog
         guard let index = catalog.classifierTypes.firstIndex(where: { $0.id == typeID }) else { throw CloudClassificationError.notConfigured }
+        let previousModelVersion = catalog.classifierTypes[index].cloudModelVersion
         if providerModel.hasPrefix("chatgpt:") {
             let model = String(providerModel.dropFirst(8))
             guard chatGPTStatus.planUsageEnabled, chatGPTStatus.models.contains(where: { $0.identifier == model }) else { throw CloudClassificationError.notConfigured }
@@ -111,7 +112,43 @@ extension VaultClassifierViewModel {
             catalog.classifierTypes[index].apiKey = .init(profileID: profile.id, model: parts[1], reasoningEffort: reasoningEffort)
         } else { throw CloudClassificationError.notConfigured }
         catalog.classifierTypes[index].updatedAtMilliseconds = WorkspaceCatalog.now()
-        try coordinator.updateWorkspaceCatalog(catalog)
+        // A repaired connection/model/effort releases only this group's missing-
+        // model holds, on a later browser appearance. Saving unchanged settings
+        // must not rearm a retry whose durable reservation was already consumed.
+        let previousFailures = failedCloudClassifications
+        var nextFailures = previousFailures
+        var armedFailure = false
+        if catalog.classifierTypes[index].cloudModelVersion != previousModelVersion {
+            let platforms = Set(catalog.classifierTypes[index].applicablePlatformIDs)
+            for (key, failure) in previousFailures where platforms.contains(failure.platform)
+                && failure.code == .modelUnavailable && failure.retryWhenSeen != true {
+                nextFailures[key]?.retryWhenSeen = true
+                armedFailure = true
+            }
+        }
+        // Admit eligibility first so a failure leaves the old model selected:
+        // saving the same requested choice after repair/restart can finish it.
+        let failureStore = classificationFailureStore
+        if armedFailure {
+            guard let failureStore else { throw StorageSchemaError.unsupported("tagging failure storage is unavailable") }
+            do { try failureStore.save(nextFailures) }
+            catch { issue = error.localizedDescription; throw error }
+        }
+        do { try coordinator.updateWorkspaceCatalog(catalog) }
+        catch {
+            if armedFailure, let failureStore {
+                do { try failureStore.save(previousFailures) }
+                catch let rollbackError {
+                    let combined = NSError(domain: "VaultClassifier.ModelSelection", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "\(error.localizedDescription) Restoring tagging retry eligibility also failed: \(rollbackError.localizedDescription)"
+                    ])
+                    issue = combined.localizedDescription
+                    throw combined
+                }
+            }
+            throw error
+        }
+        if armedFailure { failedCloudClassifications = nextFailures }
         refreshLocalState(); issue = nil
     }
 

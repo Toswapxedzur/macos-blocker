@@ -121,6 +121,261 @@ final class ClassificationRecoveryTests: XCTestCase {
         model.classificationCoalescer.onIdle = nil
     }
 
+    private func configureModelPicker(_ model: VaultClassifierViewModel) throws {
+        model.chatGPTStatus.accountID = "fixture"
+        model.chatGPTStatus.planUsageEnabled = true
+        model.chatGPTStatus.models = try ChatGPTPlanProtocol.parseModels(Data(
+            #"{"models":[{"slug":"gpt-6-luna","display_name":"Fixture","visibility":"list"}]}"#.utf8))
+    }
+
+    private func configureAPIModelPicker(_ model: VaultClassifierViewModel) throws {
+        let coordinator = try XCTUnwrap(model.coordinator)
+        var catalog = coordinator.snapshot().workspaceCatalog
+        if !catalog.providerProfiles.contains(where: { $0.id == "fixture-api" }) {
+            catalog.providerProfiles.append(.init(id: "fixture-api", type: .openAI, credential: "fake-fixture-key"))
+            try coordinator.updateWorkspaceCatalog(catalog)
+        }
+        model.providerModelCatalogs["fixture-api"] = [.init(identifier: "gpt-6-luna")]
+    }
+
+    private func assertStatePreservedAfterRestart(_ model: VaultClassifierViewModel, before: LocalClassifierState) throws {
+        var reopened = try XCTUnwrap(model.coordinator).snapshot()
+        // Existing startup reconciliation refreshes type edit clocks. Compare
+        // every saved value while allowing only those source-defined clocks.
+        for index in reopened.workspaceCatalog.classifierTypes.indices {
+            if let original = before.workspaceCatalog.classifierTypes.first(where: { $0.id == reopened.workspaceCatalog.classifierTypes[index].id }) {
+                reopened.workspaceCatalog.classifierTypes[index].updatedAtMilliseconds = original.updatedAtMilliseconds
+            }
+        }
+        XCTAssertEqual(reopened, before)
+    }
+
+    private func storeMissingModelFailures(_ model: VaultClassifierViewModel) throws {
+        let coordinator = try XCTUnwrap(model.coordinator)
+        var catalog = coordinator.snapshot().workspaceCatalog
+        catalog.classifierTypes[0].chatGPT.model = ""
+        try coordinator.updateWorkspaceCatalog(catalog)
+        model.refreshLocalState()
+        for value in [item, unseen] {
+            model.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", value.entryID)] =
+                .init(platform: "youtube", item: value, code: .modelUnavailable)
+        }
+        XCTAssertTrue(model.persistFailedClassifications())
+    }
+
+    func testModelSelectionArmsOnlyAffectedMissingModelFailuresWithoutDispatch() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        try configureModelPicker(model)
+        try storeMissingModelFailures(model)
+        let unrelated = VaultClassifierViewModel.inFlightKey("bilibili", "other")
+        model.failedCloudClassifications[unrelated] = .init(platform: "bilibili", item: item, code: .modelUnavailable)
+        for code in [NativeVideoTagsFailureCode.connectionIssue, .invalidResponse, .accessDenied, .limitReached,
+                     .rateLimited, .signInRequired, .requestRejected, .serviceUnavailable, .taggingFailed] {
+            var value = item
+            value.entryID = "other-\(code.rawValue)"
+            model.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", value.entryID)] =
+                .init(platform: "youtube", item: value, code: code)
+        }
+        XCTAssertTrue(model.persistFailedClassifications())
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWhenSeen == true)
+        XCTAssertTrue(model.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)]?.retryWhenSeen == true)
+        for (failureKey, failure) in model.failedCloudClassifications where failureKey == unrelated || failure.code != .modelUnavailable {
+            XCTAssertNil(failure.retryWhenSeen, failureKey)
+            XCTAssertNil(failure.retryWithoutDispatch, failureKey)
+        }
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertEqual(model.classificationCoalescer.pendingCount, 0)
+        XCTAssertNil(model.classificationRecoveryTask)
+        XCTAssertEqual(try pull(model).failureCode, .modelUnavailable, "Polling retains the visible error until a new appearance.")
+        model.runPendingClassificationRecovery(now: .distantFuture)
+        let callsBeforeAppearance = await engine.calls
+        XCTAssertEqual(callsBeforeAppearance, 0)
+        try await awaitDrain(model) { XCTAssertTrue(try pull(model, newAppearance: true).pending) }
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(model.failedCloudClassifications[key])
+        XCTAssertNotNil(model.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)])
+    }
+
+    func testModelSelectionEligibilitySurvivesRestartWithoutActivatingUnseenItems() async throws {
+        let (first, _) = try makeModel(RecoveryFixtureEngine())
+        try configureModelPicker(first)
+        try storeMissingModelFailures(first)
+        try first.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        await first.shutdown()
+        let engine = RecoveryFixtureEngine()
+        let (reopened, _) = try makeModel(engine)
+        XCTAssertTrue(reopened.failedCloudClassifications[key]?.retryWhenSeen == true)
+        XCTAssertTrue(reopened.pendingCloudClassifications.isEmpty)
+        XCTAssertEqual(try pull(reopened).failureCode, .modelUnavailable)
+        reopened.runPendingClassificationRecovery(now: .distantFuture)
+        let initialCalls = await engine.calls
+        XCTAssertEqual(initialCalls, 0)
+        try await awaitDrain(reopened) { XCTAssertTrue(try pull(reopened, newAppearance: true).pending) }
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertNotNil(reopened.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)])
+    }
+
+    func testUnchangedOrRejectedModelSaveDoesNotRearmConsumedEligibility() async throws {
+        let (model, _) = try makeModel(RecoveryFixtureEngine())
+        try configureModelPicker(model)
+        try storeMissingModelFailures(model)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        var appeared = item
+        appeared.newAppearance = true
+        XCTAssertNil(model.heldFailure(platformID: "youtube", item: appeared))
+        let saved = try XCTUnwrap(model.classificationFailureStore?.load(coordinator: XCTUnwrap(model.coordinator))[key])
+        XCTAssertFalse(saved.retryWhenSeen ?? true)
+        XCTAssertFalse(saved.retryWithoutDispatch ?? true)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        XCTAssertEqual(model.heldFailure(platformID: "youtube", item: appeared)?.code, .modelUnavailable)
+        XCTAssertThrowsError(try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:unfetched", reasoningEffort: .low))
+        XCTAssertFalse(model.failedCloudClassifications[key]?.retryWhenSeen ?? true)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .medium)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWhenSeen == true, "A supported effort change is a meaningful repair for reasoningUnavailable too.")
+    }
+
+    func testModelSelectionRetryDoesNotAutomaticallyLoopAfterAmbiguousFailure() async throws {
+        let engine = RecoveryFixtureEngine(failure: ChatGPTClassificationFailure(underlying: URLError(.timedOut), dispatched: true))
+        let (model, _) = try makeModel(engine)
+        try configureModelPicker(model)
+        try storeMissingModelFailures(model)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        try await awaitDrain(model) { XCTAssertTrue(try pull(model, newAppearance: true).pending) }
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .connectionIssue)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testAPIModelSelectionUsesSameBoundedMissingModelRecovery() async throws {
+        let (model, _) = try makeModel(RecoveryFixtureEngine())
+        try storeMissingModelFailures(model)
+        try configureAPIModelPicker(model)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "api:fixture-api:gpt-6-luna", reasoningEffort: .low)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWhenSeen == true)
+        XCTAssertEqual(try pull(model).failureCode, .modelUnavailable)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+    }
+
+    func testModelSelectionPreservesUndispatchedProofAndAlreadyArmedFailures() async throws {
+        let (model, _) = try makeModel(RecoveryFixtureEngine())
+        try configureModelPicker(model)
+        try storeMissingModelFailures(model)
+        model.failedCloudClassifications[key]?.retryWithoutDispatch = true
+        let unseenKey = VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)
+        model.failedCloudClassifications[unseenKey]?.retryWhenSeen = true
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWithoutDispatch == true)
+        XCTAssertTrue(model.failedCloudClassifications[unseenKey]?.retryWhenSeen == true)
+        XCTAssertNil(model.failedCloudClassifications[unseenKey]?.retryWithoutDispatch)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty, "Saving never activates saved pre-dispatch proof.")
+    }
+
+    func testModelSelectionRollsBackEligibilityIfFailureStoreCannotPersist() async throws {
+        let (model, _) = try makeModel(RecoveryFixtureEngine())
+        try configureModelPicker(model)
+        try storeMissingModelFailures(model)
+        let blockedFile = directory.appendingPathComponent("blocked-failure-file")
+        try FileManager.default.createDirectory(at: blockedFile, withIntermediateDirectories: true)
+        model.classificationFailureStore = ClassificationFailureStore(fileURL: blockedFile)
+        let originalCatalog = try XCTUnwrap(model.coordinator).snapshot().workspaceCatalog
+        XCTAssertThrowsError(try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low))
+        XCTAssertEqual(model.coordinator?.snapshot().workspaceCatalog, originalCatalog)
+        XCTAssertNil(model.failedCloudClassifications[key]?.retryWhenSeen)
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .modelUnavailable)
+        XCTAssertNotNil(model.issue)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+    }
+
+    func testAPIModelSelectionCanRetrySameChoiceAfterFailureStoreRepairAndRestart() async throws {
+        let (first, _) = try makeModel(RecoveryFixtureEngine())
+        try storeMissingModelFailures(first)
+        try configureAPIModelPicker(first)
+        let coordinator = try XCTUnwrap(first.coordinator)
+        var missingAPIModel = coordinator.snapshot().workspaceCatalog
+        missingAPIModel.classifierTypes[0].classificationProvider = .apiKey
+        missingAPIModel.classifierTypes[0].apiKey = .init(profileID: "fixture-api", model: "")
+        try coordinator.updateWorkspaceCatalog(missingAPIModel)
+        first.refreshLocalState()
+        LocalStateFile.flushAllPendingWrites()
+        let before = coordinator.snapshot()
+        let failureFile = directory.appendingPathComponent("classification-failures.json")
+        let originalFailures = try Data(contentsOf: failureFile)
+        try FileManager.default.removeItem(at: failureFile)
+        try FileManager.default.createDirectory(at: failureFile, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try first.saveClassificationProvider(typeID: "recovery-type", providerModel: "api:fixture-api:gpt-6-luna", reasoningEffort: .low))
+        XCTAssertEqual(coordinator.snapshot(), before, "A failure to arm must not commit the new selection.")
+        XCTAssertNil(first.failedCloudClassifications[key]?.retryWhenSeen)
+        await first.shutdown()
+        try FileManager.default.removeItem(at: failureFile)
+        try originalFailures.write(to: failureFile)
+        let engine = RecoveryFixtureEngine()
+        let (reopened, _) = try makeModel(engine)
+        try assertStatePreservedAfterRestart(reopened, before: before)
+        try configureAPIModelPicker(reopened)
+        try reopened.saveClassificationProvider(typeID: "recovery-type", providerModel: "api:fixture-api:gpt-6-luna", reasoningEffort: .low)
+        XCTAssertTrue(reopened.failedCloudClassifications[key]?.retryWhenSeen == true)
+        XCTAssertEqual(try pull(reopened).failureCode, .modelUnavailable)
+        reopened.runPendingClassificationRecovery(now: .distantFuture)
+        let callsBeforeAppearance = await engine.calls
+        XCTAssertEqual(callsBeforeAppearance, 0)
+        XCTAssertTrue(reopened.pendingCloudClassifications.isEmpty)
+        try await awaitDrain(reopened) { XCTAssertTrue(try pull(reopened, newAppearance: true).pending) }
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertNotNil(reopened.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)])
+    }
+
+    func testModelSelectionRestoresFailureEligibilityWhenCatalogAdmissionFails() async throws {
+        let (model, _) = try makeModel(RecoveryFixtureEngine())
+        try storeMissingModelFailures(model)
+        try configureAPIModelPicker(model)
+        model.failedCloudClassifications[key]?.retryWithoutDispatch = true
+        model.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)]?.retryWhenSeen = true
+        var unrelated = item
+        unrelated.entryID = "youtube:video:unrelated01"
+        let unrelatedKey = VaultClassifierViewModel.inFlightKey("youtube", unrelated.entryID)
+        model.failedCloudClassifications[unrelatedKey] = .init(platform: "youtube", item: unrelated, code: .connectionIssue)
+        XCTAssertTrue(model.persistFailedClassifications())
+        LocalStateFile.flushAllPendingWrites()
+        let before = try XCTUnwrap(model.coordinator).snapshot()
+        let stateFile = directory.appendingPathComponent("state.json")
+        let healthyState = try Data(contentsOf: stateFile)
+        let failureFile = directory.appendingPathComponent("classification-failures.json")
+        let originalFailures = try Data(contentsOf: failureFile)
+        let fault = Data("{".utf8)
+        try fault.write(to: stateFile)
+        XCTAssertThrowsError(try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "api:fixture-api:gpt-6-luna", reasoningEffort: .low))
+        XCTAssertEqual(model.coordinator?.snapshot(), before)
+        XCTAssertEqual(try Data(contentsOf: stateFile), fault)
+        XCTAssertEqual(try Data(contentsOf: failureFile), originalFailures, "Rollback preserves all earlier eligibility, including unrelated failures.")
+        XCTAssertNil(model.failedCloudClassifications[key]?.retryWhenSeen)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWithoutDispatch == true)
+        XCTAssertEqual(model.failedCloudClassifications[unrelatedKey]?.code, .connectionIssue)
+        try healthyState.write(to: stateFile)
+        await model.shutdown()
+        let (reopened, _) = try makeModel(RecoveryFixtureEngine())
+        try assertStatePreservedAfterRestart(reopened, before: before)
+        XCTAssertEqual(try Data(contentsOf: failureFile), originalFailures)
+        XCTAssertNil(reopened.failedCloudClassifications[key]?.retryWhenSeen)
+    }
+
+    func testModelSelectionDoesNotRewriteFailureStoreWithoutAffectedHolds() async throws {
+        let (model, _) = try makeModel(RecoveryFixtureEngine())
+        try configureModelPicker(model)
+        let sentinel = directory.appendingPathComponent("unreadable-failure-state")
+        let bytes = Data("future-or-malformed-state".utf8)
+        try bytes.write(to: sentinel)
+        model.classificationFailureStore = ClassificationFailureStore(fileURL: sentinel)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        XCTAssertEqual(try Data(contentsOf: sentinel), bytes)
+        XCTAssertTrue(model.failedCloudClassifications.isEmpty)
+    }
+
     func testUndispatchedObservedItemRecoversOnSharedTimerWithoutNewAppearance() async throws {
         let engine = RecoveryFixtureEngine(failure: neverDispatched())
         let (model, hub) = try makeModel(engine)
