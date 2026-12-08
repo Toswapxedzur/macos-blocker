@@ -270,7 +270,7 @@ extension VaultClassifierViewModel {
                 input: .init(title: item.title, summary: item.summary, text: item.text,
                              entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) {
                 pendingCloudClassifications.removeValue(forKey: key)
-                if failedCloudClassifications.removeValue(forKey: key) != nil { persistFailedClassifications() }
+                retireDurablyResolvedFailure(platformID: pending.platform, entryID: item.entryID)
                 clearClassificationIssue(for: key)
                 broadcastResolvedVideoTags(platformID: pending.platform, entryID: item.entryID, projection: cached)
                 continue

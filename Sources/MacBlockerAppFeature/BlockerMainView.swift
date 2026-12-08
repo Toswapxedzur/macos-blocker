@@ -19,6 +19,7 @@ public struct BlockerMainView: View {
     // it outlives any single editor window. The view only reads its status for
     // contextual per-group availability.
     private let connection = ConnectionHub.shared
+    @ObservedObject private var classifier = VaultClassifierPage.shared
     #endif
 
     public init() {}
@@ -28,7 +29,30 @@ public struct BlockerMainView: View {
         // The scenes switch inside the page (scenes.js); the native side only
         // follows: the Classifier builds snapshots only while it shows, and
         // Activity refreshes when it comes to the front.
-        editorContent
+        VStack(spacing: 0) {
+            if let status = classifier.storagePublicationStatus, status.phase == .unsaved {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .accessibilityHidden(true)
+                    Text(classifier.storageActionIssue ?? VaultNativeLanguage.text("native.unsaved.notice", fallback: "Changes haven’t been saved."))
+                        .fontWeight(.medium)
+                        .help(status.issue ?? "")
+                    Spacer(minLength: 8)
+                    Button(VaultNativeLanguage.text("native.unsaved.retry", fallback: "Retry")) {
+                        classifier.retryStoragePublication(generation: status.generation)
+                    }
+                    Button(VaultNativeLanguage.text("native.unsaved.discard", fallback: "Discard")) {
+                        Task { await classifier.discardStoragePublication(generation: status.generation) }
+                    }
+                }
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .accessibilityElement(children: .contain)
+            }
+            editorContent
+        }
             .onAppear {
                 enforcement.start()
                 VaultClassifierPage.shared.setPageVisible(false)

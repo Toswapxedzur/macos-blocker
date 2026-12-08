@@ -1,6 +1,6 @@
 # macosBlocker — Mac Vault (native macOS app)
 
-- **4.0.3/build23 source preparation (2026-12-02):** The five native saved-log error messages now have entries in all20 existing language catalogs. Classifier recovery and native log behavior are unchanged from build22. Build22's packages and acceptance receipts remain bound to their original source; build23 packaging and installed acceptance are pending. Public publication remains held.
+- **4.0.3/build34 source preparation (2026-12-08):** Accepted Classifier edits remain available after an asynchronous save failure, with explicit Retry/Discard and a warning before Quit. Discard preserves spent accounting and signed-release rollback protection, restores live client settings, and keeps model-repair retry eligibility bound to its model/context. Source verification and private packaging are separate from installed acceptance and release. Older build23–33 evidence remains bound to its original source.
 
 > 🤖 **AI protocol:** Read `../package-info.md` (group), the group `AGENTS.md`, and `../misc/project-memory/PROJECT-MEMORY.md` before working here. Update this file when the folder changes. Never delete without owner consent; keep secrets out of git.
 

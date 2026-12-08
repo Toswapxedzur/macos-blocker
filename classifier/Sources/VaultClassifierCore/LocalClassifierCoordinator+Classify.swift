@@ -208,8 +208,7 @@ extension LocalClassifierCoordinator {
                    classification.source != .humanCorrected { continue }
                 next.workspaceCatalog.upsertVideoClassification(classification)
             }
-            try stateFile.save(next)
-            state = next
+            try publishState(next)
             return next.workspaceCatalog
         }
 

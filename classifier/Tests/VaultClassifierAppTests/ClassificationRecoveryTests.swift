@@ -195,6 +195,8 @@ final class ClassificationRecoveryTests: XCTestCase {
         try await awaitDrain(model) { XCTAssertTrue(try pull(model, newAppearance: true).pending) }
         let calls = await engine.calls
         XCTAssertEqual(calls, 1)
+        XCTAssertNil(model.coordinator?.flushPendingPublication(), "Result must be durable before retiring its saved reservation")
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
         XCTAssertNotNil(model.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)])
     }
@@ -395,6 +397,8 @@ final class ClassificationRecoveryTests: XCTestCase {
         XCTAssertEqual(calls, 2)
         XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
         XCTAssertNil(model.classificationRecoveryTask)
+        XCTAssertNil(model.coordinator?.flushPendingPublication(), "Result must be durable before retiring its saved reservation")
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
         XCTAssertNil(model.issue)
         XCTAssertNil(model.classificationIssueOwner)
@@ -463,6 +467,8 @@ final class ClassificationRecoveryTests: XCTestCase {
         calls = await engine.calls
         XCTAssertEqual(calls, 3)
         XCTAssertEqual(hub.items.last?.tags.map(\.id), ["games"])
+        XCTAssertNil(model.coordinator?.flushPendingPublication(), "Result must be durable before retiring its saved reservation")
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
     }
 
@@ -548,6 +554,8 @@ final class ClassificationRecoveryTests: XCTestCase {
         try await awaitDrain(reopened) { reopened.runPendingClassificationRecovery(now: deadline) }
         let calls = await goodEngine.calls
         XCTAssertEqual(calls, 1)
+        XCTAssertNil(reopened.coordinator?.flushPendingPublication(), "Result must be durable before retiring its saved reservation")
+        reopened.refreshStoragePublicationStatus()
         XCTAssertNil(reopened.failedCloudClassifications[key])
         XCTAssertNotNil(reopened.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", unseen.entryID)])
     }
@@ -686,6 +694,8 @@ final class ClassificationRecoveryTests: XCTestCase {
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(hub.items.last?.tags.map(\.id), ["games"])
         XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertNil(model.coordinator?.flushPendingPublication(), "Result must be durable before retiring its saved reservation")
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
         XCTAssertNil(model.classificationRecoveryTask)
     }
@@ -700,6 +710,8 @@ final class ClassificationRecoveryTests: XCTestCase {
         let response = try pull(model)
         XCTAssertEqual(response.tags.map(\.id), ["games"])
         XCTAssertNil(response.failureCode)
+        XCTAssertNil(model.coordinator?.flushPendingPublication(), "Result must be durable before retiring its saved reservation")
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
         let calls = await engine.calls
         XCTAssertEqual(calls, 1)
@@ -715,6 +727,8 @@ final class ClassificationRecoveryTests: XCTestCase {
         try await awaitDrain(model) { model.runPendingClassificationRecovery(now: deadline) }
         XCTAssertEqual(model.issue, "Settings could not be saved.")
         XCTAssertNil(model.classificationIssueOwner)
+        XCTAssertNil(model.coordinator?.flushPendingPublication(), "Result must be durable before retiring its saved reservation")
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
     }
 
@@ -769,6 +783,8 @@ final class ClassificationRecoveryTests: XCTestCase {
         }
         let calls = await engine.calls
         XCTAssertEqual(calls, 2)
+        XCTAssertNil(model.coordinator?.flushPendingPublication(), "Result must be durable before retiring its saved reservation")
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
         XCTAssertNotNil(model.failedCloudClassifications[unseenKey])
         XCTAssertNil(model.pendingCloudClassifications[unseenKey])
@@ -788,4 +804,84 @@ final class ClassificationRecoveryTests: XCTestCase {
             XCTAssertEqual(VaultClassifierViewModel.taggingFailureCode(wrapped), expected)
         }
     }
+    func testReviewDiscardDoesNotArmOldModelAgain() async throws {
+        #if !os(macOS)
+        throw XCTSkip("Uses the macOS immutable-file attribute to fail only main-state publication")
+        #else
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        try configureModelPicker(model)
+        try storeMissingModelFailures(model)
+        let coordinator = try XCTUnwrap(model.coordinator)
+        var baseline = coordinator.snapshot().workspaceCatalog
+        baseline.classifierTypes[0].chatGPT.model = "retired-model"
+        try coordinator.updateWorkspaceCatalog(baseline)
+        model.refreshLocalState()
+        XCTAssertNil(coordinator.flushPendingPublication())
+        let main = directory.appendingPathComponent("state.json")
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: main.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: main.path) }
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        let failed = try XCTUnwrap(coordinator.flushPendingPublication())
+        XCTAssertEqual(failed.phase, .unsaved)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWhenSeen == true)
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: main.path)
+        let discarded = await model.discardStoragePublication(generation: failed.generation)
+        XCTAssertTrue(discarded)
+        XCTAssertEqual(coordinator.snapshot().workspaceCatalog.classifierTypes[0].chatGPT.model, "retired-model")
+        // A discarded repair must leave the original unavailable model held.
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .modelUnavailable)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 0, "Discard must not release another request against the discarded old model")
+        let (reopened, _) = try makeModel(engine)
+        XCTAssertEqual(try pull(reopened, newAppearance: true).failureCode, .modelUnavailable)
+        XCTAssertEqual(try pull(reopened, unseen, newAppearance: true).failureCode, .modelUnavailable)
+        XCTAssertTrue(reopened.pendingCloudClassifications.isEmpty)
+        await reopened.resumeChatGPTClassificationsForVisibleEntries()
+        XCTAssertNil(reopened.failedCloudClassifications[key]?.retryModelRepair)
+        XCTAssertTrue(reopened.failedCloudClassifications[key]?.retryWhenSeen == true)
+        XCTAssertTrue(reopened.pendingCloudClassifications.isEmpty, "Explicit Retry still arms without queue replay")
+        let callsAfterRetry = await engine.calls
+        XCTAssertEqual(callsAfterRetry, 0)
+        #endif
+    }
+
+    func testNewModelRepairRebindsButUnchangedSelectionDoesNotReviveConsumedReservation() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        try configureModelPicker(model)
+        try storeMissingModelFailures(model)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        let first = try XCTUnwrap(model.failedCloudClassifications[key]?.retryModelRepair)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .high)
+        let next = try XCTUnwrap(model.failedCloudClassifications[key]?.retryModelRepair)
+        XCTAssertNotEqual(first, next)
+        XCTAssertEqual(next.modelVersion, model.coordinator?.snapshot().workspaceCatalog.classifierTypes[0].cloudModelVersion)
+        XCTAssertTrue(model.reserveClassificationRetry(key: key, item: item))
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .high)
+        XCTAssertFalse(model.failedCloudClassifications[key]?.retryWhenSeen ?? true)
+        XCTAssertFalse(model.failedCloudClassifications[key]?.retryWithoutDispatch ?? true)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testModelRepairEligibilityDoesNotApplyToDifferentGroupWithSameModelVersion() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        try configureModelPicker(model)
+        try storeMissingModelFailures(model)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
+        let coordinator = try XCTUnwrap(model.coordinator)
+        var replacement = coordinator.snapshot().workspaceCatalog
+        replacement.classifierTypes[0].id = "replacement-group"
+        try coordinator.updateWorkspaceCatalog(replacement)
+        model.refreshLocalState()
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .modelUnavailable)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertEqual(model.classificationCoalescer.pendingCount, 0)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 0)
+    }
+
 }

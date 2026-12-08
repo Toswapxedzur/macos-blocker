@@ -52,6 +52,7 @@ final class ClassifierMCPTests: XCTestCase {
     func testCatalogMatchesTheDispatcherSource() throws {
         let shell = try Self.source("VaultClassifierViewModel+WebShell.swift")
         let settings = try Self.source("VaultClassifierViewModel+Settings.swift")
+        let storage = try Self.source("VaultClassifierViewModel+Storage.swift")
         let dispatcher = Self.functionBody(named: "performWebAction", in: shell)
         let caseRegex = try NSRegularExpression(pattern: #"case "([a-zA-Z]+)":"#)
         let matches = caseRegex.matches(in: dispatcher, range: NSRange(dispatcher.startIndex..., in: dispatcher))
@@ -62,6 +63,9 @@ final class ClassifierMCPTests: XCTestCase {
             let blockEnd = offset + 1 < matches.count ? Range(matches[offset + 1].range, in: dispatcher)!.lowerBound : dispatcher.endIndex
             let block = String(dispatcher[blockStart..<blockEnd])
             var keys = Self.keys(in: block)
+            if block.contains("storageGeneration") {
+                keys.formUnion(Self.keys(in: Self.functionBody(named: "storageGeneration", in: storage)))
+            }
             // Two actions parse their form through helpers in the Settings file.
             for helper in ["parseClassifierTypeTaggingWebInput", "parseClassifierTypeResearchWebInput"] where block.contains(helper) {
                 let helperBody = Self.functionBody(named: helper, in: settings)

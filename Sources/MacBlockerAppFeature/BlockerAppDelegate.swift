@@ -161,6 +161,8 @@ open class BlockerAppDelegate: NSObject, NSApplicationDelegate {
                 alert.addButton(withTitle: VaultNativeLanguage.text("native.cancel", fallback: "Cancel"))
                 let accepted = alert.runModal() == .alertFirstButtonReturn
                 return accepted
+            }, prepare: { [self] in
+                await resolveUnsavedClassifierChanges()
             }, shutdown: { [self] in
                 isShuttingDown = true
                 mcpStartRetry?.cancel()
@@ -171,8 +173,32 @@ open class BlockerAppDelegate: NSObject, NSApplicationDelegate {
                 ConnectionHub.shared.stop()
                 RuleAIService.shared.shutdown()
                 await VaultClassifierPage.shared.shutdown()
-            }, reply: { sender.reply(toApplicationShouldTerminate: true) })
+                await RuleAIService.shared.shutdownAndWait()
+            }, reply: { sender.reply(toApplicationShouldTerminate: $0) })
         }
+    }
+
+    @MainActor
+    private func resolveUnsavedClassifierChanges() async -> Bool {
+        let page = VaultClassifierPage.shared
+        while let status = page.beginShutdownIfPublished() {
+            let alert = NSAlert()
+            alert.messageText = VaultNativeLanguage.text("native.unsaved.quitTitle", fallback: "Save changes before quitting Vault?")
+            alert.informativeText = VaultNativeLanguage.text("native.unsaved.quitBody", fallback: "Some changes haven’t been saved. Retry saving them, discard them and quit, or cancel to keep Vault open.")
+                + ((page.storageActionIssue ?? status.issue).map { "\n\n" + $0 } ?? "")
+            alert.addButton(withTitle: VaultNativeLanguage.text("native.unsaved.retry", fallback: "Retry"))
+            alert.addButton(withTitle: VaultNativeLanguage.text("native.unsaved.discardQuit", fallback: "Discard & Quit"))
+            alert.addButton(withTitle: VaultNativeLanguage.text("native.cancel", fallback: "Cancel"))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                page.retryStoragePublication(generation: status.generation)
+            case .alertSecondButtonReturn:
+                guard await page.discardStoragePublication(generation: status.generation) else { continue }
+            default:
+                return false
+            }
+        }
+        return true
     }
 
     /// DEVELOPMENT BUILDS ONLY (test scaffolding). Posting

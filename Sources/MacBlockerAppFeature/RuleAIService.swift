@@ -42,6 +42,11 @@ final class RuleAIService {
     }
     func modelOptions() -> [String: Any] { ["ok": !stopped, "models": stopped ? [] : models()] }
     func shutdown() { stopped = true; activeCalls.values.forEach { $0.task.cancel() } }
+    func shutdownAndWait() async {
+        shutdown()
+        let tasks = activeCalls.values.map(\.task)
+        for task in tasks { _ = try? await task.value }
+    }
     /// A disconnected peer or edited group has no destination for its old
     /// answer. Cancel its provider work rather than occupying a slot forever.
     func cancelInvalidRequests() {
@@ -86,9 +91,12 @@ final class RuleAIService {
                     requestInput.historyText = prepared.history
                     preservedNames = prepared.preservedNames
                 }
+                try Task.checkCancellation()
+                guard !stopped else { throw RuleAIError.unavailable }
                 try usage.reserve(members: captured.members, limit: captured.dailyRequestLimit)
                 let reply = try await generate(configuration, requestInput)
-                guard context(program, groupID) == captured else { throw RuleAIError.unavailable }
+                try Task.checkCancellation()
+                guard !stopped, context(program, groupID) == captured else { throw RuleAIError.unavailable }
                 if let name = input.conversation {
                     try await conversations.append(members: captured.members, name: name, model: input.model,
                         user: input.currentPrompt, assistant: reply.text)

@@ -159,7 +159,7 @@ final class ViewModelCharacterizationTests: XCTestCase {
         // here during the split means a workspace silently lost its data.
         XCTAssertEqual(
             Set(snapshot.keys),
-            ["workspace", "issue", "notices", "settings", "backup", "assets"]
+            ["workspace", "issue", "notices", "settings", "backup", "assets", "storage"]
         )
         XCTAssertTrue(JSONSerialization.isValidJSONObject(snapshot), "snapshot must be JSON-serialisable for the bridge")
         XCTAssertEqual(snapshot["workspace"] as? String, "browserBridge")

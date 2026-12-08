@@ -104,10 +104,18 @@ public final class LocalStateFile: @unchecked Sendable {
 
     private static let ioQueue = DispatchQueue(label: "com.adamancia.vault.classifier.state-io", qos: .utility)
     private static let lock = NSLock()
-    private static var pending: [String: LocalClassifierState] = [:]
+    private struct PendingWrite {
+        var generation: UInt64
+        var state: LocalClassifierState
+    }
+    private static var nextGeneration: UInt64 = 0
+    private static var pending: [String: PendingWrite] = [:]
     private static var scheduled: Set<String> = []
-    /// Last persisted entries per state/day file. Exact, copy-on-write snapshots
-    /// detect metadata-only edits without encoding all history on each save.
+    private static var inFlight: [String: LocalClassifierState] = [:]
+    private static var published: [String: LocalClassifierState] = [:]
+    private static var publicationStates: [String: LocalStatePublicationStatus] = [:]
+    /// Successfully written day-file contents, including partial batch progress.
+    /// This lets Retry finish or Discard reverse a failed day/main publication.
     private static var writtenDays: [String: [String: [CollectedPlatformEntry]]] = [:]
 
     public init(url: URL) { self.url = url }
@@ -124,7 +132,12 @@ public final class LocalStateFile: @unchecked Sendable {
 
     public func load(or defaultState: LocalClassifierState = .init()) throws -> LocalClassifierState {
         Self.ioQueue.sync {}
-        guard let storedData = try Self.optionalData(at: url) else { return defaultState }
+        guard let storedData = try Self.optionalData(at: url) else {
+            Self.lock.withLock {
+                if Self.published[url.path] == nil { Self.published[url.path] = defaultState }
+            }
+            return defaultState
+        }
         var state = try JSONDecoder().decode(LocalClassifierState.self, from: storedData)
         let paths = try Self.collectionPaths(for: state)
         try DormantKnowledgeArchive.preserve(from: storedData, beside: url)
@@ -153,7 +166,10 @@ public final class LocalStateFile: @unchecked Sendable {
         let collected = try Self.collectedDays(of: state)
         let days = savedInside ? [:] : collected
         Self.lock.lock()
-        Self.writtenDays[url.path] = days
+        if Self.pending[url.path] == nil {
+            Self.writtenDays[url.path] = days
+            Self.published[url.path] = state
+        }
         Self.lock.unlock()
         // Successful decoding is the only alpha import path. Future formats
         // throw above, before any collected file or state can be rewritten.
@@ -169,15 +185,100 @@ public final class LocalStateFile: @unchecked Sendable {
         let key = url.path
         let fileURL = url
         Self.lock.lock()
-        Self.pending[key] = state
-        let shouldStart = Self.scheduled.insert(key).inserted
+        Self.nextGeneration += 1
+        let generation = Self.nextGeneration
+        Self.pending[key] = .init(generation: generation, state: state)
+        // Further edits replace the retained draft, without repeatedly trying
+        // storage that is already known to have failed. Retry is explicit.
+        let failure = Self.publicationStates[key].flatMap { $0.phase == .unsaved ? $0.issue : nil }
+        Self.publicationStates[key] = .init(generation: generation, phase: failure == nil ? .saving : .unsaved, issue: failure)
+        let shouldStart = failure == nil && Self.scheduled.insert(key).inserted
         Self.lock.unlock()
+        Self.notifyPublicationChanged(url)
         guard shouldStart else { return }
         Self.ioQueue.async { Self.drainPendingWrites(key: key, url: fileURL) }
     }
 
-    public func flushSynchronously() { Self.ioQueue.sync {} }
-    public static func flushAllPendingWrites() { ioQueue.sync {} }
+    @discardableResult
+    public func flushSynchronously() -> LocalStatePublicationStatus? {
+        Self.ioQueue.sync {}
+        return publicationStatus
+    }
+    @discardableResult
+    public static func flushAllPendingWrites() -> [LocalStatePublicationStatus] {
+        ioQueue.sync {}
+        return lock.withLock { Array(publicationStates.values) }
+    }
+
+    public static let publicationDidChange = Notification.Name("VaultClassifierStatePublicationDidChange")
+
+    public var publicationStatus: LocalStatePublicationStatus? {
+        Self.lock.withLock { Self.publicationStates[url.path] }
+    }
+
+    var persistedSnapshot: LocalClassifierState? {
+        Self.lock.withLock { Self.published[url.path] }
+    }
+
+    static func notifyPublicationChanged(_ url: URL) {
+        // Never invoke an observer while holding the writer/coordinator lock or
+        // synchronously on the IO queue: Discard/flush may be waiting for it.
+        DispatchQueue.main.async { NotificationCenter.default.post(name: publicationDidChange, object: url) }
+    }
+
+    public func retryPendingPublication(generation: UInt64) -> Bool {
+        let key = url.path, fileURL = url
+        Self.lock.lock()
+        guard let item = Self.pending[key], item.generation == generation,
+              Self.publicationStates[key]?.phase == .unsaved, !Self.scheduled.contains(key) else {
+            Self.lock.unlock(); return false
+        }
+        Self.publicationStates[key] = .init(generation: generation, phase: .saving, issue: nil)
+        Self.scheduled.insert(key)
+        Self.lock.unlock()
+        Self.notifyPublicationChanged(url)
+        Self.ioQueue.async { Self.drainPendingWrites(key: key, url: fileURL) }
+        return true
+    }
+
+    func discardPendingPublication(generation: UInt64,
+                                   restoring: (LocalClassifierState) throws -> LocalClassifierState) throws -> LocalClassifierState? {
+        try Self.ioQueue.sync {
+            let baseline: LocalClassifierState? = Self.lock.withLock {
+                guard Self.pending[url.path]?.generation == generation,
+                      Self.publicationStates[url.path]?.phase == .unsaved else { return nil }
+                return Self.published[url.path]
+            }
+            guard let baseline else { return nil }
+            let restored = try restoring(baseline)
+            do { try Self.writeToDisk(restored, url: url, validateAllDays: true) }
+            catch {
+                Self.lock.withLock {
+                    if Self.pending[url.path]?.generation == generation {
+                        Self.publicationStates[url.path] = .init(generation: generation, phase: .unsaved,
+                            issue: LocalStatePublicationStatus.saveFailureMessage)
+                    }
+                }
+                Self.notifyPublicationChanged(url)
+                throw error
+            }
+            let discarded = Self.lock.withLock { () -> Bool in
+                guard Self.pending[url.path]?.generation == generation else { return false }
+                Self.pending[url.path] = nil
+                Self.publicationStates[url.path] = nil
+                return true
+            }
+            Self.notifyPublicationChanged(url)
+            return discarded ? restored : nil
+        }
+    }
+
+    var retainedModelIdentities: Set<ActiveModelIdentity> {
+        Self.lock.withLock {
+            Set([Self.published[url.path], Self.pending[url.path]?.state, Self.inFlight[url.path]]
+                .compactMap { $0?.activeModelIdentity })
+        }
+    }
 
     static func isAbsent(_ error: Error) -> Bool {
         let error = error as NSError
@@ -254,59 +355,80 @@ public final class LocalStateFile: @unchecked Sendable {
     private static func drainPendingWrites(key: String, url: URL) {
         while true {
             lock.lock()
-            guard let state = pending[key] else {
+            guard let item = pending[key] else {
                 scheduled.remove(key)
                 lock.unlock()
                 return
             }
-            pending[key] = nil
+            inFlight[key] = item.state
             lock.unlock()
-            writeToDisk(state, url: url)
+            var failure: Error?
+            do { try writeToDisk(item.state, url: url) } catch { failure = error }
+            lock.lock()
+            inFlight[key] = nil
+            if pending[key]?.generation == item.generation {
+                if failure == nil {
+                    pending[key] = nil
+                    publicationStates[key] = nil
+                } else {
+                    publicationStates[key] = .init(generation: item.generation, phase: .unsaved,
+                        issue: LocalStatePublicationStatus.saveFailureMessage)
+                }
+                scheduled.remove(key)
+                lock.unlock()
+                notifyPublicationChanged(url)
+                return // A failed latest generation is retained, never spun.
+            }
+            lock.unlock() // A newer admitted generation superseded this result.
         }
     }
 
-    private static func writeToDisk(_ state: LocalClassifierState, url: URL) {
-        do {
-            let manager = FileManager.default
-            let policy = StorageSchemaPolicy(format: "classifier.state", currentSchema: LocalClassifierState.currentSchemaVersion)
-            let (days, previous) = try writePlan(for: state, url: url)
-            try VaultPrivateFile.createDirectory(at: url.deletingLastPathComponent(), fileManager: manager)
-            // The collected entries go to their day files; the state file holds the rest.
-            var slim = state
-            slim.schemaVersion = LocalClassifierState.currentSchemaVersion
-            slim.storageMetadata = policy.metadata
-            for index in slim.workspaceCatalog.datasets.indices { slim.workspaceCatalog.datasets[index].collectedEntries = [] }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let directory = collectedDirectory(for: url)
-            let compact = JSONEncoder()
-            for (relative, entries) in days {
-                guard previous[relative] != entries else { continue }
-                let file = directory.appendingPathComponent(relative)
-                try VaultPrivateFile.createDirectory(at: file.deletingLastPathComponent(), fileManager: manager)
-                let dayPolicy = StorageSchemaPolicy(format: "classifier.collected")
-                try validateCollectedDestination(file)
-                try dayPolicy.wrap(compact.encode(entries)).write(to: file, options: .atomic)
-                try VaultPrivateFile.restrict(file, fileManager: manager)
+    private static func writeToDisk(_ state: LocalClassifierState, url: URL, validateAllDays: Bool = false) throws {
+        let manager = FileManager.default
+        let policy = StorageSchemaPolicy(format: "classifier.state", currentSchema: LocalClassifierState.currentSchemaVersion)
+        let (days, previous) = try writePlan(for: state, url: url)
+        if validateAllDays {
+            for relative in Set(days.keys).union(previous.keys) {
+                try validateCollectedDestination(collectedDirectory(for: url).appendingPathComponent(relative))
             }
-            for relative in previous.keys where days[relative] == nil {
-                let file = directory.appendingPathComponent(relative)
-                if try optionalData(at: file) != nil {
-                    try validateCollectedDestination(file)
-                    try manager.removeItem(at: file)
-                }
-            }
-            // Day processing can take time. Refuse a newly unsupported main
-            // destination too, and don't advance its cache before persistence.
-            try validateStateDestination(url)
-            try encoder.encode(slim).write(to: url, options: .atomic)
-            try VaultPrivateFile.restrict(url, fileManager: manager)
-            lock.lock()
-            writtenDays[url.path] = days
-            lock.unlock()
-        } catch {
-            // Best-effort background persistence; the session state remains authoritative.
         }
+        try VaultPrivateFile.createDirectory(at: url.deletingLastPathComponent(), fileManager: manager)
+        // The collected entries go to their day files; the state file holds the rest.
+        var slim = state
+        slim.schemaVersion = LocalClassifierState.currentSchemaVersion
+        slim.storageMetadata = policy.metadata
+        for index in slim.workspaceCatalog.datasets.indices { slim.workspaceCatalog.datasets[index].collectedEntries = [] }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let directory = collectedDirectory(for: url)
+        let compact = JSONEncoder()
+        for (relative, entries) in days {
+            guard previous[relative] != entries else { continue }
+            let file = directory.appendingPathComponent(relative)
+            try VaultPrivateFile.createDirectory(at: file.deletingLastPathComponent(), fileManager: manager)
+            let dayPolicy = StorageSchemaPolicy(format: "classifier.collected")
+            try validateCollectedDestination(file)
+            try dayPolicy.wrap(compact.encode(entries)).write(to: file, options: .atomic)
+            lock.withLock { writtenDays[url.path, default: [:]][relative] = entries }
+            try VaultPrivateFile.restrict(file, fileManager: manager)
+        }
+        for relative in previous.keys where days[relative] == nil {
+            let file = directory.appendingPathComponent(relative)
+            if try optionalData(at: file) != nil {
+                try validateCollectedDestination(file)
+                try manager.removeItem(at: file)
+                lock.withLock { writtenDays[url.path]?[relative] = nil }
+            }
+        }
+        // Day processing can take time. Refuse a newly unsupported main
+        // destination too, and don't advance its cache before persistence.
+        try validateStateDestination(url)
+        try encoder.encode(slim).write(to: url, options: .atomic)
+        try VaultPrivateFile.restrict(url, fileManager: manager)
+        lock.lock()
+        writtenDays[url.path] = days
+        published[url.path] = state
+        lock.unlock()
     }
 
     /// Collected entries grouped by their day file ("<dataset>/<platform>/<day>.json").
@@ -422,6 +544,7 @@ public final class LocalClassifierCoordinator: @unchecked Sendable {
     let stateFile: LocalStateFile
     let lock = NSLock()
     var activeVerifiedPackage: VerifiedSeedPackage
+    var verifiedPackagesForPublication: [ActiveModelIdentity: VerifiedSeedPackage] = [:]
     var state: LocalClassifierState
     let shutdownSignal = ClassifierShutdownSignal()
     var classificationEngine: any ClassificationEngine = UnconfiguredClassificationEngine()
@@ -516,6 +639,7 @@ public final class LocalClassifierCoordinator: @unchecked Sendable {
         if loaded != original { try stateFile.save(loaded) }
         self.stateFile = stateFile
         self.activeVerifiedPackage = verifiedPackage
+        self.verifiedPackagesForPublication[identity] = verifiedPackage
         self.state = loaded
 
     }

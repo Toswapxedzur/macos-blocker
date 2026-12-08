@@ -200,6 +200,7 @@ extension VaultClassifierViewModel {
         return [
             "workspace": workspace.rawValue,
             "issue": issue ?? NSNull(),
+            "storage": storageSnapshot,
             "notices": notices,
             "settings": settingsPayload,
             "backup": backupPayload,
@@ -215,6 +216,11 @@ extension VaultClassifierViewModel {
         guard !isShuttingDown else { return false }
         do {
             switch action {
+            case "retryStoragePublication":
+                retryStoragePublication(generation: try storageGeneration(data))
+            case "discardStoragePublication":
+                let generation = try storageGeneration(data)
+                Task { [weak self] in await self?.discardStoragePublication(generation: generation) }
             case "state":
                 refreshLocalState()
             case "workspace":

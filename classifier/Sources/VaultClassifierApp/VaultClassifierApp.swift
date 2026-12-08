@@ -10,6 +10,10 @@ import VaultClassifierResearch
 import VaultClassifierBridge
 
 struct FailedCloudClassification: Codable {
+    struct ModelRepair: Codable, Equatable {
+        var classifierTypeID: String
+        var modelVersion: String
+    }
     var platform: String
     var item: NativeVideoTagsBatchItem
     var code: NativeVideoTagsFailureCode
@@ -19,6 +23,9 @@ struct FailedCloudClassification: Codable {
     /// Only a request proven not to have reached the model may wait for
     /// automatic recovery. Loading this flag never activates saved work.
     var retryWithoutDispatch: Bool? = nil
+    /// A model-selection repair permits reappearance only under that group's
+    /// repaired configuration. Discard/restart must not arm its old model.
+    var retryModelRepair: ModelRepair? = nil
 }
 
 /// Keeps failed decisions distinct from a valid empty model answer after an
@@ -88,6 +95,13 @@ final class VaultClassifierViewModel: ObservableObject {
 
     @Published var workspace: Workspace = .browserBridge
     @Published var issue: String?
+    @Published var storagePublicationStatus: LocalStatePublicationStatus?
+    @Published var storageActionIssue: String?
+    var storageActionIssueGeneration: UInt64?
+    var storagePublicationObserver: NSObjectProtocol?
+    var onStorageStateChange: (() -> Void)?
+    var clientSettingsTask: Task<Void, Never>?
+    var clientSettingsRevision: UInt64 = 0
     @Published var localState: LocalClassifierState?
     @Published var backupOwnerCode = ""
     @Published var backupDirectory = ""
@@ -172,6 +186,7 @@ final class VaultClassifierViewModel: ObservableObject {
             let coordinator = try LocalClassifierCoordinator(verifiedPackage: package, stateFile: LocalStateFile(url: vaultDirectory.appendingPathComponent("state.json")))
             self.coordinator = coordinator
             self.localState = coordinator.snapshot()
+            installStorageObservation()
             let providerModelCatalogStore = ProviderModelCatalogStore(fileURL: vaultDirectory.appendingPathComponent("provider-model-catalogs.json"))
             self.providerModelCatalogStore = providerModelCatalogStore
             self.providerModelCatalogs = providerModelCatalogStore.load(allowedProfileIDs: llmProviderProfileIDs())
@@ -222,6 +237,7 @@ final class VaultClassifierViewModel: ObservableObject {
         let coordinator = try LocalClassifierCoordinator(verifiedPackage: package, stateFile: LocalStateFile(url: vaultDirectory.appendingPathComponent("state.json")))
         self.coordinator = coordinator
         self.localState = coordinator.snapshot()
+        installStorageObservation()
         let providerModelCatalogStore = ProviderModelCatalogStore(fileURL: vaultDirectory.appendingPathComponent("provider-model-catalogs.json"))
         self.providerModelCatalogStore = providerModelCatalogStore
         self.providerModelCatalogs = providerModelCatalogStore.load(allowedProfileIDs: llmProviderProfileIDs())
@@ -230,6 +246,10 @@ final class VaultClassifierViewModel: ObservableObject {
         self.failedCloudClassifications = failureStore.load(coordinator: coordinator)
         loadBackupConfiguration(from: coordinator.snapshot().backupConfiguration)
         refreshBackupOwnerCodeStatus(reportIssue: false)
+    }
+
+    deinit {
+        if let storagePublicationObserver { NotificationCenter.default.removeObserver(storagePublicationObserver) }
     }
 
     @discardableResult

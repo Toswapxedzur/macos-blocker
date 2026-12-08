@@ -119,10 +119,14 @@ extension VaultClassifierViewModel {
         var nextFailures = previousFailures
         var armedFailure = false
         if catalog.classifierTypes[index].cloudModelVersion != previousModelVersion {
+            let repair = FailedCloudClassification.ModelRepair(classifierTypeID: typeID,
+                modelVersion: catalog.classifierTypes[index].cloudModelVersion)
             let platforms = Set(catalog.classifierTypes[index].applicablePlatformIDs)
             for (key, failure) in previousFailures where platforms.contains(failure.platform)
-                && failure.code == .modelUnavailable && failure.retryWhenSeen != true {
+                && failure.code == .modelUnavailable
+                && (failure.retryWhenSeen != true || (failure.retryModelRepair != nil && failure.retryModelRepair != repair)) {
                 nextFailures[key]?.retryWhenSeen = true
+                nextFailures[key]?.retryModelRepair = repair
                 armedFailure = true
             }
         }
@@ -158,11 +162,7 @@ extension VaultClassifierViewModel {
         settings.chatGPTDailyRequestLimit = value
         try coordinator.updateSettings(settings)
         refreshLocalState(); issue = nil
-        Task { [weak self] in
-            await self?.chatGPTClient?.setDailyRequestLimit(value)
-            await self?.refreshChatGPTStatus()
-            self?.wakePendingClassificationRecovery()
-        }
+        applyClientSettings(wakeRecovery: true)
     }
 
     func retryChatGPTClassifications() {
@@ -181,6 +181,7 @@ extension VaultClassifierViewModel {
         let previous = failedCloudClassifications
         for (key, failure) in previous where platforms.contains(failure.platform) {
             failedCloudClassifications[key]?.retryWhenSeen = true
+            failedCloudClassifications[key]?.retryModelRepair = nil
         }
         if !persistFailedClassifications() {
             failedCloudClassifications = previous

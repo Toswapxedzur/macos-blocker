@@ -6,13 +6,19 @@ import AppKit
 @MainActor
 final class DeferredApplicationQuit {
     private(set) var task: Task<Void, Never>?
-    func request(confirm: () -> Bool, shutdown: @escaping () async -> Void,
-                 reply: @escaping () -> Void) -> NSApplication.TerminateReply {
+    func request(confirm: () -> Bool, prepare: @escaping () async -> Bool = { true },
+                 shutdown: @escaping () async -> Void,
+                 reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         if task != nil { return .terminateLater }
         guard confirm() else { return .terminateCancel }
         task = Task { @MainActor in
+            guard await prepare() else {
+                task = nil
+                reply(false)
+                return
+            }
             await shutdown()
-            reply()
+            reply(true)
         }
         return .terminateLater
     }

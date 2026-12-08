@@ -24,6 +24,8 @@ public struct ClassifierWebActionDescriptor: Equatable, Sendable {
 
 public enum ClassifierWebActionCatalog {
     public static let actions: [ClassifierWebActionDescriptor] = [
+        .init(name: "retryStoragePublication", keys: ["generation"], summary: "Retry saving the current unsaved generation once, without replaying provider requests."),
+        .init(name: "discardStoragePublication", keys: ["generation"], summary: "Discard this unsaved generation and restore the last saved state. Usage counters remain unchanged. Read storage afterwards for completion."),
         .init(name: "state", keys: [], summary: "Refresh local state from the store."),
         .init(name: "workspace", keys: ["workspace"], summary: "Switch the page's workspace (browserBridge). API connections are in Settings."),
         .init(name: "clearCollectedData", keys: ["platformID"], summary: "Permanently clear a platform's collected entries (the platform and its group stay)."),
@@ -91,7 +93,7 @@ extension VaultClassifierViewModel {
     /// Top-level snapshot keys a process may ask for by name; `assets.<key>`
     /// selects one asset collection (trees, datasets, classifierTypes,
     /// providerProfiles, providerProtocols, collectionPlatforms, bindings, …).
-    static let mcpSnapshotSections = ["settings", "assets", "backup", "notices", "workspace", "issue"]
+    static let mcpSnapshotSections = ["settings", "assets", "backup", "notices", "workspace", "issue", "storage"]
 
     /// The page's snapshot, whole (`all`), one section, or — with no section — a
     /// compact overview a model can read without the multi-megabyte collected
@@ -119,6 +121,7 @@ extension VaultClassifierViewModel {
         return [
             "workspace": snapshot["workspace"] ?? NSNull(),
             "issue": snapshot["issue"] ?? NSNull(),
+            "storage": snapshot["storage"] ?? NSNull(),
             "notices": snapshot["notices"] ?? NSNull(),
             "settings": snapshot["settings"] ?? NSNull(),
             "classifierTypes": assets["classifierTypes"] ?? [],

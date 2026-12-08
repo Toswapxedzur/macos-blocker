@@ -10,8 +10,7 @@ extension LocalClassifierCoordinator {
         defer { lock.unlock() }
         var next = state
         next.settings = settings
-        try stateFile.save(next)
-        state = next
+        try publishState(next)
     }
 
     public func updateLocalBackupConfiguration(_ configuration: LocalBackupConfiguration?) throws {
@@ -20,8 +19,7 @@ extension LocalClassifierCoordinator {
         if let configuration, configuration.isEnabled { _ = try configuration.directoryURL() }
         var next = state
         next.backupConfiguration = configuration
-        try stateFile.save(next)
-        state = next
+        try publishState(next)
     }
 
     public func updateWorkspaceCatalog(_ catalog: WorkspaceCatalog) throws {
@@ -32,8 +30,7 @@ extension LocalClassifierCoordinator {
         try reconciled.validate()
         var next = state
         next.workspaceCatalog = reconciled
-        try stateFile.save(next)
-        state = next
+        try publishState(next)
     }
 
 }

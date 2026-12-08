@@ -67,10 +67,15 @@ extension VaultClassifierViewModel {
             input: .init(title: item.title, summary: item.summary, text: item.text,
                          entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) != nil {
             removePendingClassification(key)
-            failedCloudClassifications.removeValue(forKey: key)
-            persistFailedClassifications()
+            retireDurablyResolvedFailure(platformID: platformID, entryID: item.entryID)
             clearClassificationIssue(for: key)
             return nil
+        }
+        if let repair = failure.retryModelRepair {
+            guard coordinator?.snapshot().workspaceCatalog.classifierTypes.contains(where: {
+                $0.id == repair.classifierTypeID && $0.applicablePlatformIDs.contains(platformID)
+                    && $0.cloudModelVersion == repair.modelVersion
+            }) == true else { return failure }
         }
         if failure.retryWithoutDispatch == true {
             observeUndispatchedFailure(platformID: platformID, item: item)
@@ -199,7 +204,7 @@ extension VaultClassifierViewModel {
                 } else {
                     if let projection {
                         removePendingClassification(key)
-                        if failedCloudClassifications.removeValue(forKey: key) != nil { persistFailedClassifications() }
+                        retireDurablyResolvedFailure(platformID: platformID, entryID: item.entryID)
                         broadcastResolvedVideoTags(platformID: platformID, entryID: item.entryID, projection: projection)
                     } else if pendingCloudClassifications[key] != nil {
                         if let latest { pendingCloudClassifications[key]?.item = latest }
@@ -266,14 +271,12 @@ extension VaultClassifierViewModel {
             settleInterruptedClassifications(platformID: platformID, items: chunk, context: context)
             return [:]
         }
-        var removedFailure = false
         for entryID in projections.keys {
             let key = Self.inFlightKey(platformID, entryID)
             removePendingClassification(key)
             clearClassificationIssue(for: key)
-            removedFailure = failedCloudClassifications.removeValue(forKey: key) != nil || removedFailure
+            retireDurablyResolvedFailure(platformID: platformID, entryID: entryID)
         }
-        if removedFailure { persistFailedClassifications() }
         return projections
     }
 
@@ -494,9 +497,7 @@ extension VaultClassifierViewModel {
                     entryID: correction.entryID,
                     correctTagIDs: correction.correctTagIDs
                 )
-                if failedCloudClassifications.removeValue(forKey: Self.inFlightKey(correction.platformID, correction.entryID)) != nil {
-                    persistFailedClassifications()
-                }
+                retireDurablyResolvedFailure(platformID: correction.platformID, entryID: correction.entryID)
                 devLog("submit-correction", ["platform": correction.platformID, "entry": correction.entryID, "type": correction.typeID, "tags": "\(correction.correctTagIDs.count)"])
                 refreshLocalState()
                 onWebStateChange?()

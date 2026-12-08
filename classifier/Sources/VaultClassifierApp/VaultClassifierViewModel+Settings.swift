@@ -25,10 +25,7 @@ extension VaultClassifierViewModel {
             try coordinator.updateSettings(settings)
             refreshLocalState()
             issue = nil
-            Task {
-                await chatGPTClient?.setMaximumConcurrentClassifications(maximumConcurrentTaggingRequests)
-                await apiKeyClassificationClient?.setMaximumConcurrentClassifications(maximumConcurrentTaggingRequests)
-            }
+            applyClientSettings()
         } catch { issue = error.localizedDescription }
     }
 

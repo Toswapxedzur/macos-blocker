@@ -280,6 +280,8 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
         await gate.releaseAll()
         await fulfillment(of: [idle], timeout: 3)
         model.classificationCoalescer.onIdle = nil
+        XCTAssertNil(model.coordinator?.flushPendingPublication())
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
     }
 
@@ -337,6 +339,8 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
         model.classificationCoalescer.onIdle = nil
         let calls = await gate.started
         XCTAssertEqual(calls, 2, "Only the blocker and the later recovered item reached HTTP.")
+        XCTAssertNil(model.coordinator?.flushPendingPublication())
+        model.refreshStoragePublicationStatus()
         XCTAssertNil(model.failedCloudClassifications[key])
         XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
         XCTAssertEqual(model.coordinator?.cachedVideoTags(platformID: "youtube", entryID: item.entryID)?.tags.map(\.id), ["games"])

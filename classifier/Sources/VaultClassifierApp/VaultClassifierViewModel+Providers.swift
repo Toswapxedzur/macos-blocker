@@ -173,6 +173,7 @@ extension VaultClassifierViewModel {
                 request.plan.headers.forEach { urlRequest.setValue($0.value, forHTTPHeaderField: $0.key) }
                 try self.apply(credential: credential, to: &urlRequest, plan: request.plan)
                 let (data, response) = try await URLSession.shared.data(for: urlRequest)
+                guard !self.isShuttingDown else { return }
                 let duration = max(0, Int(Date().timeIntervalSince(startedAt) * 1_000))
                 guard let http = response as? HTTPURLResponse else { throw ProviderTestProtocolError.invalidResponse }
                 guard (200..<300).contains(http.statusCode) else { throw ProviderTestHTTPError.status(http.statusCode) }
@@ -251,6 +252,7 @@ extension VaultClassifierViewModel {
                         ? .init(values: [:])
                         : try self.providerCredential(for: profileID)
                     let response = try await self.performProviderRequest(plan: plan, body: nil, credential: credential, timeout: 30)
+                    guard !self.isShuttingDown else { return }
                     var models = try ProviderModelCatalogProtocol.parse(response.data, providerType: profile.type)
 
                     self.providerModelCatalogs[profileID] = models
@@ -328,6 +330,7 @@ extension VaultClassifierViewModel {
     }
 
     func appendProviderTestRecord(_ record: ProviderRequestRecord) throws {
+        guard !isShuttingDown else { throw CancellationError() }
         guard var catalog = localState?.workspaceCatalog else { return }
         catalog.providerRequestRecords.insert(record, at: 0)
         // Keep every current-day classified request with known aggregate usage,

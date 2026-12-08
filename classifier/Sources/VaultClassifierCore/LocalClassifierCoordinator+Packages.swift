@@ -65,8 +65,10 @@ extension LocalClassifierCoordinator {
         next.activeModelIdentity = identity
         if disposition == .forward { next.highestAcceptedSignedRelease = stamp }
         next.rememberSignedIdentityForRollback(identity)
-        try stateFile.save(next)
-        state = next
+        try publishState(next)
         activeVerifiedPackage = verifiedPackage.seedPackage
+        verifiedPackagesForPublication[identity] = verifiedPackage.seedPackage
+        let retained = stateFile.retainedModelIdentities
+        verifiedPackagesForPublication = verifiedPackagesForPublication.filter { retained.contains($0.key) }
     }
 }

@@ -101,8 +101,7 @@ extension LocalClassifierCoordinator {
                 modelVersion: previous?.modelVersion ?? "human-correction-v1",
                 createdAtMilliseconds: previous?.createdAtMilliseconds ?? WorkspaceCatalog.now()
             ))
-            try stateFile.save(next)
-            state = next
+            try publishState(next)
             let types = Self.orderedTypes(for: platformID, in: state.workspaceCatalog)
             return (
                 Self.videoTagsProjection(
@@ -220,8 +219,7 @@ extension LocalClassifierCoordinator {
         if shouldPrune {
             next.workspaceCatalog.pruneCollectedEntries(nowMilliseconds: now)
         }
-        try stateFile.save(next)
-        state = next
+        try publishState(next)
         if shouldPrune { lastCollectionPrune = now }
         return inserted
     }

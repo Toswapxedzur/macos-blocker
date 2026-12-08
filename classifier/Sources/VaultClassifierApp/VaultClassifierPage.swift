@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import WebKit
 import VaultClassifierBridge
 import VaultClassifierCore
@@ -7,7 +8,7 @@ import VaultClassifierCore
 /// starts the tagging service once per process and runs the page as a scene of
 /// its own web view; everything else in this module stays internal.
 @MainActor
-public final class VaultClassifierPage {
+public final class VaultClassifierPage: ObservableObject {
     public static let shared = VaultClassifierPage()
 
     /// The containing app supplies its saved interface language without a module dependency cycle.
@@ -17,6 +18,8 @@ public final class VaultClassifierPage {
     private var model: VaultClassifierViewModel?
     private var webShell: VaultClassifierWebShell?
     private var pageVisible = true
+    @Published public private(set) var storagePublicationStatus: LocalStatePublicationStatus?
+    @Published public private(set) var storageActionIssue: String?
     private init() {}
 
     public func start() {
@@ -25,6 +28,11 @@ public final class VaultClassifierPage {
         // no installer); a no-op in development and for un-bundled builds.
         NativeMessagingHostRegistration.registerBundledHost()
         model = VaultClassifierViewModel()
+        model?.onStorageStateChange = { [weak self] in
+            self?.storagePublicationStatus = self?.model?.storagePublicationStatus
+            self?.storageActionIssue = self?.model?.storageActionIssue
+        }
+        storagePublicationStatus = model?.storagePublicationStatus
     }
 
 
@@ -191,8 +199,9 @@ public final class VaultClassifierPage {
         return outcome
     }
 
-    /// State writes are coalesced onto a background queue; the host calls this
-    /// on a clean quit so the newest write is never dropped.
+    /// The host resolves unsaved changes and seals publication with
+    /// `beginShutdownIfPublished` before this irreversible resource shutdown.
+    /// The final barrier waits for admitted writes; it does not imply success.
     /// Does not start a never-opened component merely to shut it down.
     public func shutdown() async {
         isShuttingDown = true
@@ -202,5 +211,27 @@ public final class VaultClassifierPage {
 
     public func flushPendingWrites() {
         LocalStateFile.flushAllPendingWrites()
+    }
+
+    /// Does not start a component merely to quit it. The status is authoritative
+    /// after the write barrier; waiting alone never retries a failed write.
+    public func flushPendingPublication() -> LocalStatePublicationStatus? {
+        let status = model?.coordinator?.flushPendingPublication()
+        model?.refreshStoragePublicationStatus()
+        return status
+    }
+
+    public func beginShutdownIfPublished() -> LocalStatePublicationStatus? {
+        model?.coordinator?.beginShutdownIfPublished()
+    }
+
+    @discardableResult
+    public func retryStoragePublication(generation: UInt64) -> Bool {
+        model?.retryStoragePublication(generation: generation) == true
+    }
+
+    @discardableResult
+    public func discardStoragePublication(generation: UInt64) async -> Bool {
+        await model?.discardStoragePublication(generation: generation) == true
     }
 }

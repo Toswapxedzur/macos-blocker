@@ -91,5 +91,36 @@ final class RuleAIServiceTests: XCTestCase {
         XCTAssertEqual(calls,0);XCTAssertFalse(FileManager.default.fileExists(atPath:url.path))
         service.shutdown();XCTAssertEqual(service.modelOptions()["ok"] as? Bool,false)
     }
+
+    func testQuitWaitsForCancellationInsensitiveProviderWithoutSavingLateReplyOrUndoingUsage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let usageURL = directory.appendingPathComponent("usage.json")
+        let conversationRoot = directory.appendingPathComponent("conversations")
+        let context = RuleAIContext(dailyRequestLimit: 1, members: ["mac:a"], revision: "one")
+        var continuation: CheckedContinuation<RuleAIReply, Error>?
+        let service = RuleAIService(usage: RuleAIUsage(url: usageURL), context: { _, _ in context },
+            models: { Self.choices }, validate: { _ in true }, generate: { _, _ in
+                try await withCheckedThrowingContinuation { continuation = $0 }
+            }, conversations: RuleAIConversations(root: conversationRoot))
+        let request = Task { await service.request(program: "mac", groupID: "a",
+            payload: #"{"model":"api:fixture:model","prompt":"x","conversation":"quit-fixture"}"#) }
+        for _ in 0..<100 where continuation == nil { await Task.yield() }
+        let pending = try XCTUnwrap(continuation)
+        let countedUsage = try Data(contentsOf: usageURL)
+        var quitCompleted = false
+        let quit = Task { await service.shutdownAndWait(); quitCompleted = true }
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertFalse(quitCompleted)
+        pending.resume(returning: try RuleAIReply(text: "late reply"))
+        await quit.value
+        let result = await request.value
+        XCTAssertEqual(result["ok"] as? Bool, false)
+        XCTAssertTrue(quitCompleted)
+        XCTAssertEqual(try Data(contentsOf: usageURL), countedUsage)
+        let transcriptFiles = (try? FileManager.default.contentsOfDirectory(at: conversationRoot,
+            includingPropertiesForKeys: nil)) ?? []
+        XCTAssertFalse(transcriptFiles.contains { $0.pathExtension == "json" })
+    }
 }
 #endif
