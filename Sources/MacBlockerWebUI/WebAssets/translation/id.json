@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Log tersimpan tidak dapat dibaca.",
   "native.log.errorClear": "Log tersimpan tidak dapat dihapus.",
   "activity.storageUnavailable": "Data aktivitas tidak dapat dibaca atau disimpan. File yang ada tetap dipertahankan. Pulihkan akses atau cadangan, atau gunakan versi Vault yang kompatibel, lalu coba lagi.",
-  "settings.conversationStorageUnavailable": "Tidak dapat membaca atau menyimpan batas penyimpanan percakapan. Periksa file yang tersimpan lalu coba lagi."
+  "settings.conversationStorageUnavailable": "Tidak dapat membaca atau menyimpan batas penyimpanan percakapan. Periksa file yang tersimpan lalu coba lagi.",
+  "native.unsaved.notice": "Perubahan belum disimpan.",
+  "native.unsaved.retry": "Coba lagi",
+  "native.unsaved.discard": "Buang perubahan",
+  "native.unsaved.quitTitle": "Simpan perubahan sebelum keluar dari Vault?",
+  "native.unsaved.quitBody": "Beberapa perubahan belum disimpan. Coba simpan lagi, buang perubahan lalu keluar, atau batalkan agar Vault tetap terbuka.",
+  "native.unsaved.discardQuit": "Buang perubahan dan keluar",
+  "classifier.notice.storage.saveFailure": "Perubahan pengklasifikasi tidak dapat disimpan. Perubahan Anda masih tersedia dalam sesi ini. Coba simpan lagi atau buang perubahan yang belum disimpan.",
+  "classifier.notice.storage.packageUnavailable": "Paket pengklasifikasi yang tersimpan tidak tersedia. Perubahan yang belum disimpan tetap dipertahankan; coba simpan lagi sebelum membuangnya.",
+  "classifier.notice.storage.accountingRequiresSave": "Penggunaan penyedia tidak dapat dibuang dengan aman bersama perubahan koneksi ini. Perubahan yang belum disimpan tetap dipertahankan; coba simpan lagi terlebih dahulu.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Riwayat rilis yang tersimpan tidak dapat dipulihkan dengan aman. Perubahan yang belum disimpan tetap dipertahankan; coba simpan lagi terlebih dahulu."
 }

@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "保存済みのログを読み取れませんでした。",
   "native.log.errorClear": "保存済みのログを消去できませんでした。",
   "activity.storageUnavailable": "アクティビティデータを読み取り、または保存できませんでした。既存のファイルは保持されています。アクセス権やバックアップを復元するか、互換性のある Vault のバージョンを使用して、再試行してください。",
-  "settings.conversationStorageUnavailable": "会話の保存容量の上限を読み込む、または保存することができませんでした。保存済みのファイルを確認して、もう一度お試しください。"
+  "settings.conversationStorageUnavailable": "会話の保存容量の上限を読み込む、または保存することができませんでした。保存済みのファイルを確認して、もう一度お試しください。",
+  "native.unsaved.notice": "変更が保存されていません。",
+  "native.unsaved.retry": "再試行",
+  "native.unsaved.discard": "変更を破棄",
+  "native.unsaved.quitTitle": "Vaultを終了する前に変更を保存しますか？",
+  "native.unsaved.quitBody": "一部の変更が保存されていません。保存を再試行するか、変更を破棄して終了するか、キャンセルしてVaultを開いたままにしてください。",
+  "native.unsaved.discardQuit": "破棄して終了",
+  "classifier.notice.storage.saveFailure": "分類器の変更を保存できませんでした。変更はこのセッション内では引き続き利用できます。保存を再試行するか、未保存の変更を破棄してください。",
+  "classifier.notice.storage.packageUnavailable": "保存済みの分類器パッケージを利用できません。未保存の変更は保持されています。破棄する前に保存を再試行してください。",
+  "classifier.notice.storage.accountingRequiresSave": "この接続の変更とともにプロバイダーの使用量を安全に破棄することはできません。未保存の変更は保持されています。先に保存を再試行してください。",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "保存済みのリリース履歴を安全に復元できません。未保存の変更は保持されています。先に保存を再試行してください。"
 }

@@ -7,6 +7,24 @@ import VaultClassifierBridge
 
 @MainActor
 final class StorageFailurePresentationTests: XCTestCase {
+    func testKnownStorageReasonsUseCatalogsAndUnknownDiagnosticsStayExact() throws {
+        let reasons: [(String, String)] = [
+            ("Classifier changes could not be saved. Your changes are still available in this session. Retry saving or discard the unsaved changes.", "saveFailure"),
+            (try XCTUnwrap(LocalStatePublicationError.unavailablePackage.errorDescription), "packageUnavailable"),
+            (try XCTUnwrap(LocalStatePublicationError.accountingRequiresSave.errorDescription), "accountingRequiresSave"),
+            (try XCTUnwrap(LocalStatePublicationError.releaseHistoryRequiresSave.errorDescription), "releaseHistoryRequiresSave"),
+        ]
+        for (reason, key) in reasons {
+            XCTAssertEqual(VaultClassifierPresentation.localizedStorageIssue(reason) { key, _ in "localized:" + key },
+                "localized:classifier.notice.storage." + key)
+            XCTAssertEqual(VaultClassifierPresentation.localizedStorageIssue(reason) { _, fallback in fallback }, reason)
+        }
+        for raw in ["NSCocoaErrorDomain: 513 /private/fixture-用户.json", "Provider-specific error: diagnostic-123", reasons[0].0 + " extra", ""] {
+            XCTAssertEqual(VaultClassifierPresentation.localizedStorageIssue(raw) { _, _ in XCTFail("Unknown diagnostics must remain literal"); return "changed" }, raw)
+        }
+        XCTAssertNil(VaultClassifierPresentation.localizedStorageIssue(nil) { _, _ in XCTFail("Absent issue must remain absent"); return "changed" })
+    }
+
     private var directory: URL!
 
     override func setUp() async throws {

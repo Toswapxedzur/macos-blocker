@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Het opgeslagen logboek kon niet worden gelezen.",
   "native.log.errorClear": "Het opgeslagen logboek kon niet worden gewist.",
   "activity.storageUnavailable": "Activiteitsgegevens konden niet worden gelezen of opgeslagen. Bestaande bestanden zijn behouden. Herstel de toegang of een back-up, of gebruik een compatibele Vault-versie en probeer het opnieuw.",
-  "settings.conversationStorageUnavailable": "De opslaglimiet voor gesprekken kon niet worden gelezen of opgeslagen. Controleer je opgeslagen bestanden en probeer het opnieuw."
+  "settings.conversationStorageUnavailable": "De opslaglimiet voor gesprekken kon niet worden gelezen of opgeslagen. Controleer je opgeslagen bestanden en probeer het opnieuw.",
+  "native.unsaved.notice": "Wijzigingen zijn niet opgeslagen.",
+  "native.unsaved.retry": "Opnieuw proberen",
+  "native.unsaved.discard": "Verwerpen",
+  "native.unsaved.quitTitle": "Wijzigingen opslaan voordat je Vault afsluit?",
+  "native.unsaved.quitBody": "Sommige wijzigingen zijn niet opgeslagen. Probeer ze opnieuw op te slaan, verwerp ze en sluit af, of annuleer om Vault open te houden.",
+  "native.unsaved.discardQuit": "Verwerpen en afsluiten",
+  "classifier.notice.storage.saveFailure": "De wijzigingen aan de classificator konden niet worden opgeslagen. Je wijzigingen zijn in deze sessie nog beschikbaar. Probeer opnieuw op te slaan of verwerp de niet-opgeslagen wijzigingen.",
+  "classifier.notice.storage.packageUnavailable": "Het opgeslagen classificatorpakket is niet beschikbaar. Je niet-opgeslagen wijzigingen zijn behouden. Probeer opnieuw op te slaan voordat je ze verwerpt.",
+  "classifier.notice.storage.accountingRequiresSave": "Het providergebruik kan met deze verbindingswijzigingen niet veilig worden verworpen. Je niet-opgeslagen wijzigingen zijn behouden. Probeer ze eerst opnieuw op te slaan.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "De opgeslagen releasegeschiedenis kan niet veilig worden hersteld. Je niet-opgeslagen wijzigingen zijn behouden. Probeer ze eerst opnieuw op te slaan."
 }

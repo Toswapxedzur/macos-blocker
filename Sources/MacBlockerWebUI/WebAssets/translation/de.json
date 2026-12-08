@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Das gespeicherte Protokoll konnte nicht gelesen werden.",
   "native.log.errorClear": "Das gespeicherte Protokoll konnte nicht geleert werden.",
   "activity.storageUnavailable": "Aktivitätsdaten konnten nicht gelesen oder gespeichert werden. Vorhandene Dateien wurden beibehalten. Stellen Sie den Zugriff oder ein Backup wieder her oder verwenden Sie eine kompatible Vault-Version und versuchen Sie es erneut.",
-  "settings.conversationStorageUnavailable": "Das Speicherlimit für Unterhaltungen konnte nicht gelesen oder gespeichert werden. Prüfe deine gespeicherten Dateien und versuche es erneut."
+  "settings.conversationStorageUnavailable": "Das Speicherlimit für Unterhaltungen konnte nicht gelesen oder gespeichert werden. Prüfe deine gespeicherten Dateien und versuche es erneut.",
+  "native.unsaved.notice": "Änderungen wurden nicht gespeichert.",
+  "native.unsaved.retry": "Erneut versuchen",
+  "native.unsaved.discard": "Verwerfen",
+  "native.unsaved.quitTitle": "Änderungen vor dem Beenden von Vault speichern?",
+  "native.unsaved.quitBody": "Einige Änderungen wurden nicht gespeichert. Versuche erneut, sie zu speichern, verwirf sie und beende Vault oder wähle Abbrechen, um Vault geöffnet zu lassen.",
+  "native.unsaved.discardQuit": "Verwerfen und beenden",
+  "classifier.notice.storage.saveFailure": "Die Änderungen am Klassifikator konnten nicht gespeichert werden. Deine Änderungen sind in dieser Sitzung weiterhin verfügbar. Versuche erneut zu speichern oder verwirf die ungespeicherten Änderungen.",
+  "classifier.notice.storage.packageUnavailable": "Das gespeicherte Klassifikator-Paket ist nicht verfügbar. Deine ungespeicherten Änderungen wurden beibehalten. Versuche erneut zu speichern, bevor du sie verwirfst.",
+  "classifier.notice.storage.accountingRequiresSave": "Die Anbieternutzung kann mit diesen Verbindungsänderungen nicht sicher verworfen werden. Deine ungespeicherten Änderungen wurden beibehalten. Versuche zuerst erneut zu speichern.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Der gespeicherte Veröffentlichungsverlauf kann nicht sicher wiederhergestellt werden. Deine ungespeicherten Änderungen wurden beibehalten. Versuche zuerst erneut zu speichern."
 }

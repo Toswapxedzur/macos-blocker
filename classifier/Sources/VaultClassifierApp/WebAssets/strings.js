@@ -1,4 +1,8 @@
 window.VaultClassifierStrings = Object.freeze({
+  "notice.storage.saveFailure": "Classifier changes could not be saved. Your changes are still available in this session. Retry saving or discard the unsaved changes.",
+  "notice.storage.packageUnavailable": "The saved Classifier package is unavailable. Your unsaved changes have been kept; retry saving before discarding them.",
+  "notice.storage.accountingRequiresSave": "Provider usage cannot be discarded safely with these connection changes. Your unsaved changes have been kept; retry saving first.",
+  "notice.storage.releaseHistoryRequiresSave": "The saved release history cannot be restored safely. Your unsaved changes have been kept; retry saving first.",
   "notice.chatGPTRateLimited": "ChatGPT is temporarily rate limited. ({details})",
   "notice.chatGPTUsageLimit": "ChatGPT plan usage is unavailable or has reached its limit. ({details})",
   "notice.chatGPTSignInRequired": "Sign in to ChatGPT again. ({details})",

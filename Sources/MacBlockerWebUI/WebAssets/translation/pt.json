@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Não foi possível ler o registro salvo.",
   "native.log.errorClear": "Não foi possível limpar o registro salvo.",
   "activity.storageUnavailable": "Não foi possível ler ou salvar os dados de atividade. Os arquivos existentes foram preservados. Restaure o acesso ou um backup, ou use uma versão compatível do Vault e tente novamente.",
-  "settings.conversationStorageUnavailable": "Não foi possível ler ou salvar o limite de armazenamento das conversas. Verifique os arquivos salvos e tente novamente."
+  "settings.conversationStorageUnavailable": "Não foi possível ler ou salvar o limite de armazenamento das conversas. Verifique os arquivos salvos e tente novamente.",
+  "native.unsaved.notice": "As alterações não foram guardadas.",
+  "native.unsaved.retry": "Tentar novamente",
+  "native.unsaved.discard": "Descartar",
+  "native.unsaved.quitTitle": "Guardar alterações antes de sair do Vault?",
+  "native.unsaved.quitBody": "Algumas alterações não foram guardadas. Tente guardá-las novamente, descarte-as e saia, ou cancele para manter o Vault aberto.",
+  "native.unsaved.discardQuit": "Descartar e sair",
+  "classifier.notice.storage.saveFailure": "Não foi possível guardar as alterações do classificador. As suas alterações continuam disponíveis nesta sessão. Tente guardar novamente ou descarte as alterações não guardadas.",
+  "classifier.notice.storage.packageUnavailable": "O pacote do classificador guardado não está disponível. As alterações não guardadas foram mantidas; tente guardá-las novamente antes de as descartar.",
+  "classifier.notice.storage.accountingRequiresSave": "Não é possível descartar com segurança a utilização do fornecedor com estas alterações de ligação. As alterações não guardadas foram mantidas; tente guardá-las novamente primeiro.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Não é possível restaurar com segurança o histórico de versões guardado. As alterações não guardadas foram mantidas; tente guardá-las novamente primeiro."
 }

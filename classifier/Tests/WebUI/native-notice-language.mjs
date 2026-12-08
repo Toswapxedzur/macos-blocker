@@ -40,4 +40,17 @@ for(const [key,prefix] of providerCases){
  catalog['notice.'+key]='Diagnostic traduit ({details})';
  assert.equal(localize(prefix+' ('+providerDetails+')'),'Diagnostic traduit ('+providerDetails+')');
 }
-console.log('PASS native notice source, localization, field grammar, literal IDs, exact templates, unknown diagnostics and missing catalog fallback; all six provider notices retain exact diagnostic details');
+const storageKeys=['saveFailure','packageUnavailable','accountingRequiresSave','releaseHistoryRequiresSave'];
+const localeRoot=new URL('../../../Sources/MacBlockerWebUI/WebAssets/translation/',import.meta.url);
+const english=JSON.parse(fs.readFileSync(new URL('en.json',localeRoot),'utf8'));
+for(const locale of ['en','ar','bn','de','es','fr','hi','id','it','ja','ko','nl','pa','pl','pt','ru','th','tr','vi','zh']){
+ const messages=JSON.parse(fs.readFileSync(new URL(locale+'.json',localeRoot),'utf8'));
+ for(const key of storageKeys){
+  const catalogKey='classifier.notice.storage.'+key;
+  assert.equal(context.window.VaultNoticeLanguage(english[catalogKey],key=>messages['classifier.'+key]??key),messages[catalogKey],locale+': '+key);
+ }
+ for(const raw of ['NSCocoaErrorDomain: 513 /private/fixture-用户.json','Provider-specific error: diagnostic-123',english['classifier.notice.storage.saveFailure']+' extra']){
+  assert.equal(context.window.VaultNoticeLanguage(raw,key=>messages['classifier.'+key]??key),raw,locale+': unknown diagnostic unchanged');
+ }
+}
+console.log('PASS native notice source, localization, field grammar, literal IDs, exact templates, unknown diagnostics and missing catalog fallback; six provider notices retain exact details; four storage reasons localize across20 fixed catalogs');

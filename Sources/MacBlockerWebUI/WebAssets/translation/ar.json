@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "تعذّرت قراءة السجل المحفوظ.",
   "native.log.errorClear": "تعذّر مسح السجل المحفوظ.",
   "activity.storageUnavailable": "تعذّرت قراءة بيانات النشاط أو حفظها. تم الاحتفاظ بالملفات الحالية. استعد إمكانية الوصول أو نسخة احتياطية، أو استخدم إصدارًا متوافقًا من Vault، ثم أعد المحاولة.",
-  "settings.conversationStorageUnavailable": "تعذرت قراءة حد تخزين المحادثات أو حفظه. تحقق من ملفاتك المحفوظة ثم حاول مرة أخرى."
+  "settings.conversationStorageUnavailable": "تعذرت قراءة حد تخزين المحادثات أو حفظه. تحقق من ملفاتك المحفوظة ثم حاول مرة أخرى.",
+  "native.unsaved.notice": "لم تُحفظ التغييرات.",
+  "native.unsaved.retry": "إعادة المحاولة",
+  "native.unsaved.discard": "تجاهل التغييرات",
+  "native.unsaved.quitTitle": "هل تريد حفظ التغييرات قبل إنهاء Vault؟",
+  "native.unsaved.quitBody": "لم تُحفظ بعض التغييرات. أعد محاولة حفظها، أو تجاهلها واخرج، أو ألغِ العملية لإبقاء Vault مفتوحًا.",
+  "native.unsaved.discardQuit": "تجاهل التغييرات والخروج",
+  "classifier.notice.storage.saveFailure": "تعذّر حفظ تغييرات المصنّف. لا تزال تغييراتك متاحة في هذه الجلسة. أعد محاولة الحفظ أو تجاهل التغييرات غير المحفوظة.",
+  "classifier.notice.storage.packageUnavailable": "حزمة المصنّف المحفوظة غير متاحة. احتُفظ بتغييراتك غير المحفوظة؛ أعد محاولة حفظها قبل تجاهلها.",
+  "classifier.notice.storage.accountingRequiresSave": "لا يمكن تجاهل استخدام المزوّد بأمان مع تغييرات الاتصال هذه. احتُفظ بتغييراتك غير المحفوظة؛ أعد محاولة الحفظ أولًا.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "لا يمكن استعادة سجل الإصدارات المحفوظ بأمان. احتُفظ بتغييراتك غير المحفوظة؛ أعد محاولة الحفظ أولًا."
 }

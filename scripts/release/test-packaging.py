@@ -25,7 +25,7 @@ class PackagingTests(unittest.TestCase):
         source = self.base / 'main.c'
         source.write_text('int main(void) { return 0; }')
         self.main = self.base / 'main'
-        subprocess.run(['xcrun', 'clang', '-mmacosx-version-min=13.3', str(source), '-o', str(self.main)], check=True, capture_output=True)
+        subprocess.run(['xcrun', 'clang', '-mmacosx-version-min=13.3', '-Wl,-headerpad_max_install_names', str(source), '-o', str(self.main)], check=True, capture_output=True)
         self.env = dict(os.environ)
         self.app = self.base / 'FixtureVault.app'
         (self.app / 'Contents/MacOS').mkdir(parents=True)

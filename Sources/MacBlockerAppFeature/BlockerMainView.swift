@@ -34,9 +34,9 @@ public struct BlockerMainView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .accessibilityHidden(true)
-                    Text(classifier.storageActionIssue ?? VaultNativeLanguage.text("native.unsaved.notice", fallback: "Changes haven’t been saved."))
+                    Text(classifier.localizedStorageIssue(classifier.storageActionIssue) ?? VaultNativeLanguage.text("native.unsaved.notice", fallback: "Changes haven’t been saved."))
                         .fontWeight(.medium)
-                        .help(status.issue ?? "")
+                        .help(classifier.localizedStorageIssue(status.issue) ?? "")
                     Spacer(minLength: 8)
                     Button(VaultNativeLanguage.text("native.unsaved.retry", fallback: "Retry")) {
                         classifier.retryStoragePublication(generation: status.generation)

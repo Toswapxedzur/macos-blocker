@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "无法读取已保存的日志。",
   "native.log.errorClear": "无法清空已保存的日志。",
   "activity.storageUnavailable": "无法读取或保存活动数据。现有文件已保留。请恢复访问权限或备份，或使用兼容的 Vault 版本，然后重试。",
-  "settings.conversationStorageUnavailable": "无法读取或保存对话存储上限。请检查已保存的文件，然后重试。"
+  "settings.conversationStorageUnavailable": "无法读取或保存对话存储上限。请检查已保存的文件，然后重试。",
+  "native.unsaved.notice": "更改尚未保存。",
+  "native.unsaved.retry": "重试",
+  "native.unsaved.discard": "放弃更改",
+  "native.unsaved.quitTitle": "退出 Vault 前保存更改？",
+  "native.unsaved.quitBody": "部分更改尚未保存。你可以重试保存、放弃更改并退出，或取消以保持 Vault 打开。",
+  "native.unsaved.discardQuit": "放弃更改并退出",
+  "classifier.notice.storage.saveFailure": "无法保存分类器更改。你的更改在本次会话中仍然可用。请重试保存，或放弃未保存的更改。",
+  "classifier.notice.storage.packageUnavailable": "已保存的分类器包不可用。未保存的更改已保留；请先重试保存，再放弃这些更改。",
+  "classifier.notice.storage.accountingRequiresSave": "这些连接更改涉及的提供商用量无法安全丢弃。未保存的更改已保留；请先重试保存。",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "无法安全恢复已保存的发行历史。未保存的更改已保留；请先重试保存。"
 }

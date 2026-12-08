@@ -14,6 +14,10 @@ public final class VaultClassifierPage: ObservableObject {
     /// The containing app supplies its saved interface language without a module dependency cycle.
     public var nativeText: (String, String) -> String = { _, fallback in fallback }
 
+    public func localizedStorageIssue(_ issue: String?) -> String? {
+        VaultClassifierPresentation.localizedStorageIssue(issue, translate: nativeText)
+    }
+
     private var isShuttingDown = false
     private var model: VaultClassifierViewModel?
     private var webShell: VaultClassifierWebShell?

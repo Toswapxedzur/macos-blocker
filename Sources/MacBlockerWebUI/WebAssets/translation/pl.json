@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Nie udało się odczytać zapisanego dziennika.",
   "native.log.errorClear": "Nie udało się wyczyścić zapisanego dziennika.",
   "activity.storageUnavailable": "Nie można odczytać ani zapisać danych aktywności. Istniejące pliki zostały zachowane. Przywróć dostęp lub kopię zapasową albo użyj zgodnej wersji Vault i spróbuj ponownie.",
-  "settings.conversationStorageUnavailable": "Nie można odczytać ani zapisać limitu miejsca na rozmowy. Sprawdź zapisane pliki i spróbuj ponownie."
+  "settings.conversationStorageUnavailable": "Nie można odczytać ani zapisać limitu miejsca na rozmowy. Sprawdź zapisane pliki i spróbuj ponownie.",
+  "native.unsaved.notice": "Zmiany nie zostały zapisane.",
+  "native.unsaved.retry": "Spróbuj ponownie",
+  "native.unsaved.discard": "Odrzuć",
+  "native.unsaved.quitTitle": "Zapisać zmiany przed zamknięciem Vault?",
+  "native.unsaved.quitBody": "Niektóre zmiany nie zostały zapisane. Spróbuj je zapisać ponownie, odrzuć je i zamknij aplikację lub anuluj, aby pozostawić Vault otwarty.",
+  "native.unsaved.discardQuit": "Odrzuć i zamknij",
+  "classifier.notice.storage.saveFailure": "Nie udało się zapisać zmian klasyfikatora. Twoje zmiany są nadal dostępne w tej sesji. Spróbuj zapisać je ponownie lub odrzuć niezapisane zmiany.",
+  "classifier.notice.storage.packageUnavailable": "Zapisany pakiet klasyfikatora jest niedostępny. Niezapisane zmiany zostały zachowane. Spróbuj zapisać je ponownie przed ich odrzuceniem.",
+  "classifier.notice.storage.accountingRequiresSave": "Przy tych zmianach połączenia nie można bezpiecznie odrzucić danych użycia dostawcy. Niezapisane zmiany zostały zachowane. Najpierw spróbuj zapisać je ponownie.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Nie można bezpiecznie przywrócić zapisanej historii wydań. Niezapisane zmiany zostały zachowane. Najpierw spróbuj zapisać je ponownie."
 }

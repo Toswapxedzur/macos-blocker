@@ -185,7 +185,7 @@ open class BlockerAppDelegate: NSObject, NSApplicationDelegate {
             let alert = NSAlert()
             alert.messageText = VaultNativeLanguage.text("native.unsaved.quitTitle", fallback: "Save changes before quitting Vault?")
             alert.informativeText = VaultNativeLanguage.text("native.unsaved.quitBody", fallback: "Some changes haven’t been saved. Retry saving them, discard them and quit, or cancel to keep Vault open.")
-                + ((page.storageActionIssue ?? status.issue).map { "\n\n" + $0 } ?? "")
+                + (page.localizedStorageIssue(page.storageActionIssue ?? status.issue).map { "\n\n" + $0 } ?? "")
             alert.addButton(withTitle: VaultNativeLanguage.text("native.unsaved.retry", fallback: "Retry"))
             alert.addButton(withTitle: VaultNativeLanguage.text("native.unsaved.discardQuit", fallback: "Discard & Quit"))
             alert.addButton(withTitle: VaultNativeLanguage.text("native.cancel", fallback: "Cancel"))

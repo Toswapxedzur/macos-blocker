@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Could not read the saved log.",
   "native.log.errorClear": "Could not clear the saved log.",
   "activity.storageUnavailable": "Activity data could not be read or saved. Existing files were preserved. Restore access or a backup, or use a compatible Vault version, then try again.",
-  "settings.conversationStorageUnavailable": "Could not read or save the conversation storage limit. Check your saved files and try again."
+  "settings.conversationStorageUnavailable": "Could not read or save the conversation storage limit. Check your saved files and try again.",
+  "native.unsaved.notice": "Changes haven’t been saved.",
+  "native.unsaved.retry": "Retry",
+  "native.unsaved.discard": "Discard",
+  "native.unsaved.quitTitle": "Save changes before quitting Vault?",
+  "native.unsaved.quitBody": "Some changes haven’t been saved. Retry saving them, discard them and quit, or cancel to keep Vault open.",
+  "native.unsaved.discardQuit": "Discard & Quit",
+  "classifier.notice.storage.saveFailure": "Classifier changes could not be saved. Your changes are still available in this session. Retry saving or discard the unsaved changes.",
+  "classifier.notice.storage.packageUnavailable": "The saved Classifier package is unavailable. Your unsaved changes have been kept; retry saving before discarding them.",
+  "classifier.notice.storage.accountingRequiresSave": "Provider usage cannot be discarded safely with these connection changes. Your unsaved changes have been kept; retry saving first.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "The saved release history cannot be restored safely. Your unsaved changes have been kept; retry saving first."
 }

@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Kaydedilmiş günlük okunamadı.",
   "native.log.errorClear": "Kaydedilmiş günlük temizlenemedi.",
   "activity.storageUnavailable": "Etkinlik verileri okunamadı veya kaydedilemedi. Mevcut dosyalar korundu. Erişimi ya da bir yedeği geri yükleyin veya uyumlu bir Vault sürümü kullanıp yeniden deneyin.",
-  "settings.conversationStorageUnavailable": "Konuşma depolama sınırı okunamadı veya kaydedilemedi. Kaydedilmiş dosyalarınızı kontrol edip yeniden deneyin."
+  "settings.conversationStorageUnavailable": "Konuşma depolama sınırı okunamadı veya kaydedilemedi. Kaydedilmiş dosyalarınızı kontrol edip yeniden deneyin.",
+  "native.unsaved.notice": "Değişiklikler kaydedilmedi.",
+  "native.unsaved.retry": "Yeniden dene",
+  "native.unsaved.discard": "Değişiklikleri sil",
+  "native.unsaved.quitTitle": "Vault’tan çıkmadan önce değişiklikler kaydedilsin mi?",
+  "native.unsaved.quitBody": "Bazı değişiklikler kaydedilmedi. Kaydetmeyi yeniden deneyin, değişiklikleri silip çıkın veya Vault’u açık tutmak için iptal edin.",
+  "native.unsaved.discardQuit": "Değişiklikleri sil ve çık",
+  "classifier.notice.storage.saveFailure": "Sınıflandırıcı değişiklikleri kaydedilemedi. Değişiklikleriniz bu oturumda hâlâ kullanılabilir. Kaydetmeyi yeniden deneyin veya kaydedilmemiş değişiklikleri silin.",
+  "classifier.notice.storage.packageUnavailable": "Kaydedilmiş sınıflandırıcı paketi kullanılamıyor. Kaydedilmemiş değişiklikleriniz korundu; bunları silmeden önce kaydetmeyi yeniden deneyin.",
+  "classifier.notice.storage.accountingRequiresSave": "Bu bağlantı değişiklikleriyle birlikte sağlayıcı kullanımını güvenli biçimde silmek mümkün değil. Kaydedilmemiş değişiklikleriniz korundu; önce kaydetmeyi yeniden deneyin.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Kaydedilmiş sürüm geçmişi güvenli biçimde geri yüklenemiyor. Kaydedilmemiş değişiklikleriniz korundu; önce kaydetmeyi yeniden deneyin."
 }

@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Impossibile leggere il registro salvato.",
   "native.log.errorClear": "Impossibile svuotare il registro salvato.",
   "activity.storageUnavailable": "Impossibile leggere o salvare i dati delle attività. I file esistenti sono stati conservati. Ripristina l’accesso o un backup, oppure usa una versione compatibile di Vault e riprova.",
-  "settings.conversationStorageUnavailable": "Impossibile leggere o salvare il limite di spazio per le conversazioni. Controlla i file salvati e riprova."
+  "settings.conversationStorageUnavailable": "Impossibile leggere o salvare il limite di spazio per le conversazioni. Controlla i file salvati e riprova.",
+  "native.unsaved.notice": "Le modifiche non sono state salvate.",
+  "native.unsaved.retry": "Riprova",
+  "native.unsaved.discard": "Scarta",
+  "native.unsaved.quitTitle": "Salvare le modifiche prima di uscire da Vault?",
+  "native.unsaved.quitBody": "Alcune modifiche non sono state salvate. Riprova a salvarle, scartale ed esci, oppure annulla per tenere aperto Vault.",
+  "native.unsaved.discardQuit": "Scarta ed esci",
+  "classifier.notice.storage.saveFailure": "Impossibile salvare le modifiche del classificatore. Le modifiche sono ancora disponibili in questa sessione. Riprova a salvarle o scarta le modifiche non salvate.",
+  "classifier.notice.storage.packageUnavailable": "Il pacchetto del classificatore salvato non è disponibile. Le modifiche non salvate sono state conservate; riprova a salvarle prima di scartarle.",
+  "classifier.notice.storage.accountingRequiresSave": "L’utilizzo del fornitore non può essere scartato in sicurezza con queste modifiche alla connessione. Le modifiche non salvate sono state conservate; riprova prima a salvarle.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "La cronologia delle versioni salvata non può essere ripristinata in sicurezza. Le modifiche non salvate sono state conservate; riprova prima a salvarle."
 }

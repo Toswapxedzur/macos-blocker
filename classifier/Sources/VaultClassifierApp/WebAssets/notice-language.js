@@ -38,6 +38,10 @@
   "this setting": "notice.field.32"
 };
   const templates = [
+  {"translationKey": "notice.storage.saveFailure", "template": "Classifier changes could not be saved. Your changes are still available in this session. Retry saving or discard the unsaved changes."},
+  {"translationKey": "notice.storage.packageUnavailable", "template": "The saved Classifier package is unavailable. Your unsaved changes have been kept; retry saving before discarding them."},
+  {"translationKey": "notice.storage.accountingRequiresSave", "template": "Provider usage cannot be discarded safely with these connection changes. Your unsaved changes have been kept; retry saving first."},
+  {"translationKey": "notice.storage.releaseHistoryRequiresSave", "template": "The saved release history cannot be restored safely. Your unsaved changes have been kept; retry saving first."},
   {"translationKey": "notice.chatGPTRateLimited", "template": "ChatGPT is temporarily rate limited. ({details})"},
   {"translationKey": "notice.chatGPTUsageLimit", "template": "ChatGPT plan usage is unavailable or has reached its limit. ({details})"},
   {"translationKey": "notice.chatGPTSignInRequired", "template": "Sign in to ChatGPT again. ({details})"},

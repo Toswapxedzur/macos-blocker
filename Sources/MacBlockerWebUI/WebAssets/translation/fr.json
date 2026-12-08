@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Impossible de lire le journal enregistré.",
   "native.log.errorClear": "Impossible d’effacer le journal enregistré.",
   "activity.storageUnavailable": "Impossible de lire ou d’enregistrer les données d’activité. Les fichiers existants ont été conservés. Rétablissez l’accès ou une sauvegarde, ou utilisez une version compatible de Vault, puis réessayez.",
-  "settings.conversationStorageUnavailable": "Impossible de lire ou d’enregistrer la limite de stockage des conversations. Vérifiez les fichiers enregistrés et réessayez."
+  "settings.conversationStorageUnavailable": "Impossible de lire ou d’enregistrer la limite de stockage des conversations. Vérifiez les fichiers enregistrés et réessayez.",
+  "native.unsaved.notice": "Les modifications n’ont pas été enregistrées.",
+  "native.unsaved.retry": "Réessayer",
+  "native.unsaved.discard": "Abandonner",
+  "native.unsaved.quitTitle": "Enregistrer les modifications avant de quitter Vault ?",
+  "native.unsaved.quitBody": "Certaines modifications n’ont pas été enregistrées. Réessayez de les enregistrer, abandonnez-les et quittez, ou annulez pour garder Vault ouvert.",
+  "native.unsaved.discardQuit": "Abandonner et quitter",
+  "classifier.notice.storage.saveFailure": "Les modifications du classificateur n’ont pas pu être enregistrées. Elles restent disponibles dans cette session. Réessayez de les enregistrer ou abandonnez les modifications non enregistrées.",
+  "classifier.notice.storage.packageUnavailable": "Le paquet du classificateur enregistré est indisponible. Vos modifications non enregistrées ont été conservées ; réessayez de les enregistrer avant de les abandonner.",
+  "classifier.notice.storage.accountingRequiresSave": "L’utilisation du fournisseur ne peut pas être abandonnée en toute sécurité avec ces modifications de connexion. Vos modifications non enregistrées ont été conservées ; réessayez d’abord de les enregistrer.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "L’historique des versions enregistré ne peut pas être restauré en toute sécurité. Vos modifications non enregistrées ont été conservées ; réessayez d’abord de les enregistrer."
 }

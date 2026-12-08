@@ -1386,5 +1386,15 @@
   "native.log.errorRead": "Không thể đọc nhật ký đã lưu.",
   "native.log.errorClear": "Không thể xóa nhật ký đã lưu.",
   "activity.storageUnavailable": "Không thể đọc hoặc lưu dữ liệu hoạt động. Các tệp hiện có đã được giữ nguyên. Khôi phục quyền truy cập hoặc bản sao lưu, hoặc dùng phiên bản Vault tương thích rồi thử lại.",
-  "settings.conversationStorageUnavailable": "Không thể đọc hoặc lưu giới hạn dung lượng hội thoại. Hãy kiểm tra các tệp đã lưu rồi thử lại."
+  "settings.conversationStorageUnavailable": "Không thể đọc hoặc lưu giới hạn dung lượng hội thoại. Hãy kiểm tra các tệp đã lưu rồi thử lại.",
+  "native.unsaved.notice": "Các thay đổi chưa được lưu.",
+  "native.unsaved.retry": "Thử lại",
+  "native.unsaved.discard": "Bỏ thay đổi",
+  "native.unsaved.quitTitle": "Lưu thay đổi trước khi thoát Vault?",
+  "native.unsaved.quitBody": "Một số thay đổi chưa được lưu. Hãy thử lưu lại, bỏ thay đổi rồi thoát, hoặc hủy để tiếp tục mở Vault.",
+  "native.unsaved.discardQuit": "Bỏ thay đổi và thoát",
+  "classifier.notice.storage.saveFailure": "Không thể lưu các thay đổi của bộ phân loại. Các thay đổi của bạn vẫn có trong phiên này. Hãy thử lưu lại hoặc bỏ các thay đổi chưa lưu.",
+  "classifier.notice.storage.packageUnavailable": "Gói bộ phân loại đã lưu không khả dụng. Các thay đổi chưa lưu của bạn đã được giữ lại; hãy thử lưu lại trước khi bỏ chúng.",
+  "classifier.notice.storage.accountingRequiresSave": "Không thể bỏ dữ liệu sử dụng nhà cung cấp một cách an toàn cùng với các thay đổi kết nối này. Các thay đổi chưa lưu của bạn đã được giữ lại; hãy thử lưu lại trước.",
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Không thể khôi phục lịch sử phát hành đã lưu một cách an toàn. Các thay đổi chưa lưu của bạn đã được giữ lại; hãy thử lưu lại trước."
 }
