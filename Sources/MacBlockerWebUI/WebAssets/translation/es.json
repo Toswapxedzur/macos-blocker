@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "No se han podido guardar los cambios del clasificador. Tus cambios siguen disponibles en esta sesión. Vuelve a intentar guardarlos o descarta los cambios sin guardar.",
   "classifier.notice.storage.packageUnavailable": "El paquete guardado del clasificador no está disponible. Se han conservado tus cambios sin guardar; vuelve a intentar guardarlos antes de descartarlos.",
   "classifier.notice.storage.accountingRequiresSave": "El uso del proveedor no se puede descartar de forma segura con estos cambios de conexión. Se han conservado tus cambios sin guardar; vuelve a intentar guardarlos primero.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "El historial de versiones guardado no se puede restaurar de forma segura. Se han conservado tus cambios sin guardar; vuelve a intentar guardarlos primero."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "El historial de versiones guardado no se puede restaurar de forma segura. Se han conservado tus cambios sin guardar; vuelve a intentar guardarlos primero.",
+  "classifier.notice.storage.savedDataUnverified": "No se han podido verificar los datos guardados del clasificador. Se han conservado tus cambios sin guardar."
 }

@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "分類器の変更を保存できませんでした。変更はこのセッション内では引き続き利用できます。保存を再試行するか、未保存の変更を破棄してください。",
   "classifier.notice.storage.packageUnavailable": "保存済みの分類器パッケージを利用できません。未保存の変更は保持されています。破棄する前に保存を再試行してください。",
   "classifier.notice.storage.accountingRequiresSave": "この接続の変更とともにプロバイダーの使用量を安全に破棄することはできません。未保存の変更は保持されています。先に保存を再試行してください。",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "保存済みのリリース履歴を安全に復元できません。未保存の変更は保持されています。先に保存を再試行してください。"
+  "classifier.notice.storage.releaseHistoryRequiresSave": "保存済みのリリース履歴を安全に復元できません。未保存の変更は保持されています。先に保存を再試行してください。",
+  "classifier.notice.storage.savedDataUnverified": "保存済みの分類器データを検証できませんでした。未保存の変更は保持されています。"
 }

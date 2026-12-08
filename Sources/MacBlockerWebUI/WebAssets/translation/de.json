@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "Die Änderungen am Klassifikator konnten nicht gespeichert werden. Deine Änderungen sind in dieser Sitzung weiterhin verfügbar. Versuche erneut zu speichern oder verwirf die ungespeicherten Änderungen.",
   "classifier.notice.storage.packageUnavailable": "Das gespeicherte Klassifikator-Paket ist nicht verfügbar. Deine ungespeicherten Änderungen wurden beibehalten. Versuche erneut zu speichern, bevor du sie verwirfst.",
   "classifier.notice.storage.accountingRequiresSave": "Die Anbieternutzung kann mit diesen Verbindungsänderungen nicht sicher verworfen werden. Deine ungespeicherten Änderungen wurden beibehalten. Versuche zuerst erneut zu speichern.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "Der gespeicherte Veröffentlichungsverlauf kann nicht sicher wiederhergestellt werden. Deine ungespeicherten Änderungen wurden beibehalten. Versuche zuerst erneut zu speichern."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Der gespeicherte Veröffentlichungsverlauf kann nicht sicher wiederhergestellt werden. Deine ungespeicherten Änderungen wurden beibehalten. Versuche zuerst erneut zu speichern.",
+  "classifier.notice.storage.savedDataUnverified": "Die gespeicherten Klassifikatordaten konnten nicht überprüft werden. Deine ungespeicherten Änderungen wurden beibehalten."
 }

@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "无法保存分类器更改。你的更改在本次会话中仍然可用。请重试保存，或放弃未保存的更改。",
   "classifier.notice.storage.packageUnavailable": "已保存的分类器包不可用。未保存的更改已保留；请先重试保存，再放弃这些更改。",
   "classifier.notice.storage.accountingRequiresSave": "这些连接更改涉及的提供商用量无法安全丢弃。未保存的更改已保留；请先重试保存。",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "无法安全恢复已保存的发行历史。未保存的更改已保留；请先重试保存。"
+  "classifier.notice.storage.releaseHistoryRequiresSave": "无法安全恢复已保存的发行历史。未保存的更改已保留；请先重试保存。",
+  "classifier.notice.storage.savedDataUnverified": "无法验证已保存的分类器数据。未保存的更改已保留。"
 }

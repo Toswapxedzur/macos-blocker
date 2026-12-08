@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "Không thể lưu các thay đổi của bộ phân loại. Các thay đổi của bạn vẫn có trong phiên này. Hãy thử lưu lại hoặc bỏ các thay đổi chưa lưu.",
   "classifier.notice.storage.packageUnavailable": "Gói bộ phân loại đã lưu không khả dụng. Các thay đổi chưa lưu của bạn đã được giữ lại; hãy thử lưu lại trước khi bỏ chúng.",
   "classifier.notice.storage.accountingRequiresSave": "Không thể bỏ dữ liệu sử dụng nhà cung cấp một cách an toàn cùng với các thay đổi kết nối này. Các thay đổi chưa lưu của bạn đã được giữ lại; hãy thử lưu lại trước.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "Không thể khôi phục lịch sử phát hành đã lưu một cách an toàn. Các thay đổi chưa lưu của bạn đã được giữ lại; hãy thử lưu lại trước."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Không thể khôi phục lịch sử phát hành đã lưu một cách an toàn. Các thay đổi chưa lưu của bạn đã được giữ lại; hãy thử lưu lại trước.",
+  "classifier.notice.storage.savedDataUnverified": "Không thể xác minh dữ liệu bộ phân loại đã lưu. Các thay đổi chưa lưu của bạn đã được giữ lại."
 }

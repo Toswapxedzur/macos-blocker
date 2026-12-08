@@ -25,6 +25,7 @@ public enum LocalStatePublicationError: Error, LocalizedError {
     case unavailablePackage
     case accountingRequiresSave
     case releaseHistoryRequiresSave
+    case savedDataUnverified
 
     public var errorDescription: String? {
         switch self {
@@ -32,6 +33,8 @@ public enum LocalStatePublicationError: Error, LocalizedError {
             return "The saved Classifier package is unavailable. Your unsaved changes have been kept; retry saving before discarding them."
         case .accountingRequiresSave:
             return "Provider usage cannot be discarded safely with these connection changes. Your unsaved changes have been kept; retry saving first."
+        case .savedDataUnverified:
+            return "The saved Classifier data could not be verified. Your unsaved changes have been kept."
         case .releaseHistoryRequiresSave:
             return "The saved release history cannot be restored safely. Your unsaved changes have been kept; retry saving first."
         }

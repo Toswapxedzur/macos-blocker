@@ -40,7 +40,7 @@ for(const [key,prefix] of providerCases){
  catalog['notice.'+key]='Diagnostic traduit ({details})';
  assert.equal(localize(prefix+' ('+providerDetails+')'),'Diagnostic traduit ('+providerDetails+')');
 }
-const storageKeys=['saveFailure','packageUnavailable','accountingRequiresSave','releaseHistoryRequiresSave'];
+const storageKeys=['saveFailure','packageUnavailable','accountingRequiresSave','releaseHistoryRequiresSave','savedDataUnverified'];
 const localeRoot=new URL('../../../Sources/MacBlockerWebUI/WebAssets/translation/',import.meta.url);
 const english=JSON.parse(fs.readFileSync(new URL('en.json',localeRoot),'utf8'));
 for(const locale of ['en','ar','bn','de','es','fr','hi','id','it','ja','ko','nl','pa','pl','pt','ru','th','tr','vi','zh']){
@@ -53,4 +53,4 @@ for(const locale of ['en','ar','bn','de','es','fr','hi','id','it','ja','ko','nl'
   assert.equal(context.window.VaultNoticeLanguage(raw,key=>messages['classifier.'+key]??key),raw,locale+': unknown diagnostic unchanged');
  }
 }
-console.log('PASS native notice source, localization, field grammar, literal IDs, exact templates, unknown diagnostics and missing catalog fallback; six provider notices retain exact details; four storage reasons localize across20 fixed catalogs');
+console.log('PASS native notice source, localization, field grammar, literal IDs, exact templates, unknown diagnostics and missing catalog fallback; six provider notices retain exact details; five storage reasons localize across20 fixed catalogs');

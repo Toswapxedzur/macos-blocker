@@ -14,6 +14,7 @@ enum VaultClassifierPresentation {
             "The saved Classifier package is unavailable. Your unsaved changes have been kept; retry saving before discarding them.": "classifier.notice.storage.packageUnavailable",
             "Provider usage cannot be discarded safely with these connection changes. Your unsaved changes have been kept; retry saving first.": "classifier.notice.storage.accountingRequiresSave",
             "The saved release history cannot be restored safely. Your unsaved changes have been kept; retry saving first.": "classifier.notice.storage.releaseHistoryRequiresSave",
+            "The saved Classifier data could not be verified. Your unsaved changes have been kept.": "classifier.notice.storage.savedDataUnverified",
         ]
         guard let key = keys[issue] else { return issue }
         return translate(key, issue)

@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "Perubahan pengklasifikasi tidak dapat disimpan. Perubahan Anda masih tersedia dalam sesi ini. Coba simpan lagi atau buang perubahan yang belum disimpan.",
   "classifier.notice.storage.packageUnavailable": "Paket pengklasifikasi yang tersimpan tidak tersedia. Perubahan yang belum disimpan tetap dipertahankan; coba simpan lagi sebelum membuangnya.",
   "classifier.notice.storage.accountingRequiresSave": "Penggunaan penyedia tidak dapat dibuang dengan aman bersama perubahan koneksi ini. Perubahan yang belum disimpan tetap dipertahankan; coba simpan lagi terlebih dahulu.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "Riwayat rilis yang tersimpan tidak dapat dipulihkan dengan aman. Perubahan yang belum disimpan tetap dipertahankan; coba simpan lagi terlebih dahulu."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Riwayat rilis yang tersimpan tidak dapat dipulihkan dengan aman. Perubahan yang belum disimpan tetap dipertahankan; coba simpan lagi terlebih dahulu.",
+  "classifier.notice.storage.savedDataUnverified": "Data pengklasifikasi yang tersimpan tidak dapat diverifikasi. Perubahan yang belum disimpan tetap dipertahankan."
 }

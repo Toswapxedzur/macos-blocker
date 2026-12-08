@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "De wijzigingen aan de classificator konden niet worden opgeslagen. Je wijzigingen zijn in deze sessie nog beschikbaar. Probeer opnieuw op te slaan of verwerp de niet-opgeslagen wijzigingen.",
   "classifier.notice.storage.packageUnavailable": "Het opgeslagen classificatorpakket is niet beschikbaar. Je niet-opgeslagen wijzigingen zijn behouden. Probeer opnieuw op te slaan voordat je ze verwerpt.",
   "classifier.notice.storage.accountingRequiresSave": "Het providergebruik kan met deze verbindingswijzigingen niet veilig worden verworpen. Je niet-opgeslagen wijzigingen zijn behouden. Probeer ze eerst opnieuw op te slaan.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "De opgeslagen releasegeschiedenis kan niet veilig worden hersteld. Je niet-opgeslagen wijzigingen zijn behouden. Probeer ze eerst opnieuw op te slaan."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "De opgeslagen releasegeschiedenis kan niet veilig worden hersteld. Je niet-opgeslagen wijzigingen zijn behouden. Probeer ze eerst opnieuw op te slaan.",
+  "classifier.notice.storage.savedDataUnverified": "De opgeslagen classificatorgegevens konden niet worden geverifieerd. Je niet-opgeslagen wijzigingen zijn behouden."
 }

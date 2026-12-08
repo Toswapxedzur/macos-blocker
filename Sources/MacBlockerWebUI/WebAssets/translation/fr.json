@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "Les modifications du classificateur n’ont pas pu être enregistrées. Elles restent disponibles dans cette session. Réessayez de les enregistrer ou abandonnez les modifications non enregistrées.",
   "classifier.notice.storage.packageUnavailable": "Le paquet du classificateur enregistré est indisponible. Vos modifications non enregistrées ont été conservées ; réessayez de les enregistrer avant de les abandonner.",
   "classifier.notice.storage.accountingRequiresSave": "L’utilisation du fournisseur ne peut pas être abandonnée en toute sécurité avec ces modifications de connexion. Vos modifications non enregistrées ont été conservées ; réessayez d’abord de les enregistrer.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "L’historique des versions enregistré ne peut pas être restauré en toute sécurité. Vos modifications non enregistrées ont été conservées ; réessayez d’abord de les enregistrer."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "L’historique des versions enregistré ne peut pas être restauré en toute sécurité. Vos modifications non enregistrées ont été conservées ; réessayez d’abord de les enregistrer.",
+  "classifier.notice.storage.savedDataUnverified": "Les données enregistrées du classificateur n’ont pas pu être vérifiées. Vos modifications non enregistrées ont été conservées."
 }

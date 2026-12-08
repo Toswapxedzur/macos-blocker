@@ -1,6 +1,6 @@
 # macosBlocker — Mac Vault (native macOS app)
 
-- **4.0.3/build34 source preparation (2026-12-08):** Accepted Classifier edits remain available after an asynchronous save failure, with explicit Retry/Discard and a warning before Quit. Discard preserves spent accounting and signed-release rollback protection, restores live client settings, and keeps model-repair retry eligibility bound to its model/context. Source verification and private packaging are separate from installed acceptance and release. Older build23–33 evidence remains bound to its original source.
+- **4.0.3/build35 source preparation (2026-12-08):** Accepted Classifier edits remain available after an asynchronous save failure, with explicit Retry/Discard and a warning before Quit. Discard preserves spent accounting and signed-release rollback protection, restores live client settings, and keeps model-repair retry eligibility bound to its model/context. Discard of an intact saved baseline works without rewriting read-only storage; partial or externally changed storage still requires repair or refusal. Source verification and private packaging are separate from installed acceptance and release. Older build23–34 evidence remains bound to its original source.
 
 > 🤖 **AI protocol:** Read `../package-info.md` (group), the group `AGENTS.md`, and `../misc/project-memory/PROJECT-MEMORY.md` before working here. Update this file when the folder changes. Never delete without owner consent; keep secrets out of git.
 

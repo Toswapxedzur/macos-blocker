@@ -114,9 +114,21 @@ public final class LocalStateFile: @unchecked Sendable {
     private static var inFlight: [String: LocalClassifierState] = [:]
     private static var published: [String: LocalClassifierState] = [:]
     private static var publicationStates: [String: LocalStatePublicationStatus] = [:]
+    private enum PhysicalNode: Equatable {
+        case absent
+        case directory
+        case file(bytes: Int, sha256: String)
+    }
+    private struct PhysicalSnapshot: Equatable {
+        var nodes: [String: PhysicalNode]
+    }
+    private static var publishedPhysical: [String: PhysicalSnapshot] = [:]
+    private static var physicalProgress: [String: PhysicalSnapshot] = [:]
+    private static var unverifiedPhysical: Set<String> = []
     /// Successfully written day-file contents, including partial batch progress.
     /// This lets Retry finish or Discard reverse a failed day/main publication.
     private static var writtenDays: [String: [String: [CollectedPlatformEntry]]] = [:]
+    private static var publishedDays: [String: [String: [CollectedPlatformEntry]]] = [:]
 
     public init(url: URL) { self.url = url }
 
@@ -133,8 +145,18 @@ public final class LocalStateFile: @unchecked Sendable {
     public func load(or defaultState: LocalClassifierState = .init()) throws -> LocalClassifierState {
         Self.ioQueue.sync {}
         guard let storedData = try Self.optionalData(at: url) else {
+            let physical = try? Self.physicalSnapshot(at: url)
             Self.lock.withLock {
-                if Self.published[url.path] == nil { Self.published[url.path] = defaultState }
+                if Self.published[url.path] == nil {
+                    Self.published[url.path] = defaultState
+                    Self.publishedDays[url.path] = [:]
+                    // No main means load did not consume any collected data.
+                    // Only a fully absent store can establish an empty proof.
+                    let absent = physical?.nodes == ["main": .absent, "collected": .absent]
+                    Self.publishedPhysical[url.path] = absent ? physical : nil
+                    Self.physicalProgress[url.path] = physical
+                    if !absent { Self.unverifiedPhysical.insert(url.path) }
+                }
             }
             return defaultState
         }
@@ -143,6 +165,8 @@ public final class LocalStateFile: @unchecked Sendable {
         try DormantKnowledgeArchive.preserve(from: storedData, beside: url)
         let directory = collectedDirectory
         let manager = FileManager.default
+        let physicalBeforeLoad = try? Self.physicalSnapshot(at: url)
+        var loadedDayFiles: [String: PhysicalNode] = [:]
         // Entries inside the state file (saved before the split) are not in any
         // day file yet: the first save then writes every day.
         let savedInside = state.workspaceCatalog.datasets.contains { !$0.collectedEntries.isEmpty }
@@ -154,6 +178,8 @@ public final class LocalStateFile: @unchecked Sendable {
             for platform in try Self.optionalContents(of: datasetDirectory) where platform.lastPathComponent != ".DS_Store" {
                 for day in try manager.contentsOfDirectory(at: platform, includingPropertiesForKeys: nil) where day.pathExtension == "json" {
                     let data = try Data(contentsOf: day)
+                    let relative = paths[index].dataset + "/" + platform.lastPathComponent + "/" + day.lastPathComponent
+                    loadedDayFiles["collected/" + relative] = Self.physicalFile(data)
                     let entries = try Self.collectedEntries(from: data)
                     for entry in entries where known.insert(entry.id).inserted {
                         state.workspaceCatalog.datasets[index].collectedEntries.append(entry)
@@ -165,10 +191,26 @@ public final class LocalStateFile: @unchecked Sendable {
         // import whose cache must remain empty until those entries are written.
         let collected = try Self.collectedDays(of: state)
         let days = savedInside ? [:] : collected
+        let physical = try? Self.physicalSnapshot(at: url)
         Self.lock.lock()
         if Self.pending[url.path] == nil {
             Self.writtenDays[url.path] = days
+            Self.publishedDays[url.path] = days
             Self.published[url.path] = state
+            // An optional proof is never a default-state/storage-success path.
+            // If the file changed during load, Discard must not use a shortcut.
+            if physical == physicalBeforeLoad,
+               physical?.nodes["main"] == Self.physicalFile(storedData),
+               loadedDayFiles.allSatisfy({ physical?.nodes[$0.key] == $0.value }),
+               Set(physical?.nodes.keys.filter { $0.hasSuffix(".json") && $0.hasPrefix("collected/") } ?? []) == Set(loadedDayFiles.keys) {
+                Self.publishedPhysical[url.path] = physical
+                Self.physicalProgress[url.path] = physical
+                Self.unverifiedPhysical.remove(url.path)
+            } else {
+                Self.publishedPhysical[url.path] = nil
+                Self.physicalProgress[url.path] = nil
+                Self.unverifiedPhysical.insert(url.path)
+            }
         }
         Self.lock.unlock()
         // Successful decoding is the only alpha import path. Future formats
@@ -251,7 +293,27 @@ public final class LocalStateFile: @unchecked Sendable {
             }
             guard let baseline else { return nil }
             let restored = try restoring(baseline)
-            do { try Self.writeToDisk(restored, url: url, validateAllDays: true) }
+            do {
+                let physical = try Self.physicalSnapshot(at: url)
+                let proofs = Self.lock.withLock { (Self.publishedPhysical[url.path], Self.physicalProgress[url.path]) }
+                guard let saved = proofs.0 else {
+                    throw LocalStatePublicationError.savedDataUnverified
+                }
+                if restored == baseline, physical == saved {
+                    // Bytes/types/complete namespace (including absence) were
+                    // freshly verified. Permissions/immutable flags alone do
+                    // not require a replacement of an already intact baseline.
+                    Self.lock.withLock {
+                        Self.writtenDays[url.path] = Self.publishedDays[url.path] ?? [:]
+                        Self.physicalProgress[url.path] = saved
+                    }
+                } else {
+                    guard let progress = proofs.1, physical == progress else {
+                        throw LocalStatePublicationError.savedDataUnverified
+                    }
+                    try Self.writeToDisk(restored, url: url, validateAllDays: true)
+                }
+            }
             catch {
                 Self.lock.withLock {
                     if Self.pending[url.path]?.generation == generation {
@@ -302,6 +364,81 @@ public final class LocalStateFile: @unchecked Sendable {
     private static func optionalContents(of directory: URL) throws -> [URL] {
         do { return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }
         catch { if isAbsent(error) { return [] }; throw error }
+    }
+
+    private static func physicalFile(_ data: Data) -> PhysicalNode {
+        .file(bytes: data.count, sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    }
+
+    /// Complete, read-only namespace proof. Never follows symbolic links and
+    /// never treats unreadable/unsupported bytes as an absent/default snapshot.
+    /// Called for load and explicit Discard, not for every ordinary autosave.
+    private static func physicalSnapshot(at url: URL) throws -> PhysicalSnapshot {
+        let manager = FileManager.default
+        var nodes: [String: PhysicalNode] = [:]
+        func attributes(_ path: URL) throws -> [FileAttributeKey: Any]? {
+            do { return try manager.attributesOfItem(atPath: path.path) }
+            catch { if isAbsent(error) { return nil }; throw error }
+        }
+        func identity(_ a: [FileAttributeKey: Any]) -> [String] {
+            [.type, .systemNumber, .systemFileNumber, .size, .modificationDate].map { String(describing: a[$0]) }
+        }
+        func readNode(_ path: URL, key: String, main: Bool = false) throws {
+            guard let before = try attributes(path) else { nodes[key] = .absent; return }
+            if before[.type] as? FileAttributeType == .typeDirectory, !main {
+                nodes[key] = .directory
+                let names = try manager.contentsOfDirectory(atPath: path.path).sorted()
+                for name in names { try readNode(path.appendingPathComponent(name), key: key + "/" + name) }
+                guard names == (try manager.contentsOfDirectory(atPath: path.path).sorted()),
+                      let after = try attributes(path), identity(before) == identity(after) else {
+                    throw LocalStatePublicationError.savedDataUnverified
+                }
+            } else {
+                guard before[.type] as? FileAttributeType == .typeRegular else {
+                    throw LocalStatePublicationError.savedDataUnverified
+                }
+                let data = try Data(contentsOf: path)
+                if main {
+                    let state = try JSONDecoder().decode(LocalClassifierState.self, from: data)
+                    _ = try collectionPaths(for: state)
+                } else if path.pathExtension == "json" { _ = try collectedEntries(from: data) }
+                guard let after = try attributes(path), identity(before) == identity(after) else {
+                    throw LocalStatePublicationError.savedDataUnverified
+                }
+                nodes[key] = physicalFile(data)
+            }
+        }
+        try readNode(url, key: "main", main: true)
+        try readNode(collectedDirectory(for: url), key: "collected")
+        return .init(nodes: nodes)
+    }
+
+    /// Advance only from our own successful IO. An unobserved external node is
+    /// never silently incorporated into the trusted baseline for a no-write Discard.
+    private static func recordPhysicalFile(_ data: Data, relative: String, url: URL) {
+        let node = physicalFile(data)
+        lock.withLock {
+            guard physicalProgress[url.path] != nil else { return }
+            if relative != "main" {
+                var parent = (relative as NSString).deletingLastPathComponent
+                while !parent.isEmpty {
+                    physicalProgress[url.path]?.nodes[parent] = .directory
+                    parent = (parent as NSString).deletingLastPathComponent
+                }
+            }
+            physicalProgress[url.path]?.nodes[relative] = node
+        }
+    }
+
+    private static func recordPhysicalDirectory(_ relative: String, url: URL) {
+        lock.withLock {
+            guard physicalProgress[url.path] != nil else { return }
+            var directory = relative
+            while !directory.isEmpty {
+                physicalProgress[url.path]?.nodes[directory] = .directory
+                directory = (directory as NSString).deletingLastPathComponent
+            }
+        }
     }
 
     private static func validateCollectedDestination(_ url: URL) throws {
@@ -387,6 +524,10 @@ public final class LocalStateFile: @unchecked Sendable {
         let manager = FileManager.default
         let policy = StorageSchemaPolicy(format: "classifier.state", currentSchema: LocalClassifierState.currentSchemaVersion)
         let (days, previous) = try writePlan(for: state, url: url)
+        if lock.withLock({ physicalProgress[url.path] == nil && !unverifiedPhysical.contains(url.path) }) {
+            let physical = try? physicalSnapshot(at: url)
+            lock.withLock { if physicalProgress[url.path] == nil { physicalProgress[url.path] = physical } }
+        }
         if validateAllDays {
             for relative in Set(days.keys).union(previous.keys) {
                 try validateCollectedDestination(collectedDirectory(for: url).appendingPathComponent(relative))
@@ -406,9 +547,12 @@ public final class LocalStateFile: @unchecked Sendable {
             guard previous[relative] != entries else { continue }
             let file = directory.appendingPathComponent(relative)
             try VaultPrivateFile.createDirectory(at: file.deletingLastPathComponent(), fileManager: manager)
+            recordPhysicalDirectory("collected/" + (relative as NSString).deletingLastPathComponent, url: url)
             let dayPolicy = StorageSchemaPolicy(format: "classifier.collected")
             try validateCollectedDestination(file)
-            try dayPolicy.wrap(compact.encode(entries)).write(to: file, options: .atomic)
+            let data = try dayPolicy.wrap(compact.encode(entries))
+            try data.write(to: file, options: .atomic)
+            recordPhysicalFile(data, relative: "collected/" + relative, url: url)
             lock.withLock { writtenDays[url.path, default: [:]][relative] = entries }
             try VaultPrivateFile.restrict(file, fileManager: manager)
         }
@@ -419,15 +563,22 @@ public final class LocalStateFile: @unchecked Sendable {
                 try manager.removeItem(at: file)
                 lock.withLock { writtenDays[url.path]?[relative] = nil }
             }
+            lock.withLock { physicalProgress[url.path]?.nodes["collected/" + relative] = nil }
         }
         // Day processing can take time. Refuse a newly unsupported main
         // destination too, and don't advance its cache before persistence.
         try validateStateDestination(url)
-        try encoder.encode(slim).write(to: url, options: .atomic)
+        let mainData = try encoder.encode(slim)
+        try mainData.write(to: url, options: .atomic)
+        recordPhysicalFile(mainData, relative: "main", url: url)
         try VaultPrivateFile.restrict(url, fileManager: manager)
         lock.lock()
         writtenDays[url.path] = days
+        publishedDays[url.path] = days
         published[url.path] = state
+        let expectedJSON = Set(days.keys.map { "collected/" + $0 })
+        let actualJSON = Set(physicalProgress[url.path]?.nodes.keys.filter { $0.hasPrefix("collected/") && $0.hasSuffix(".json") } ?? [])
+        publishedPhysical[url.path] = !unverifiedPhysical.contains(url.path) && expectedJSON == actualJSON ? physicalProgress[url.path] : nil
         lock.unlock()
     }
 

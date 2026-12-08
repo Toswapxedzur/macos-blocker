@@ -13,6 +13,7 @@ final class StorageFailurePresentationTests: XCTestCase {
             (try XCTUnwrap(LocalStatePublicationError.unavailablePackage.errorDescription), "packageUnavailable"),
             (try XCTUnwrap(LocalStatePublicationError.accountingRequiresSave.errorDescription), "accountingRequiresSave"),
             (try XCTUnwrap(LocalStatePublicationError.releaseHistoryRequiresSave.errorDescription), "releaseHistoryRequiresSave"),
+            (try XCTUnwrap(LocalStatePublicationError.savedDataUnverified.errorDescription), "savedDataUnverified"),
         ]
         for (reason, key) in reasons {
             XCTAssertEqual(VaultClassifierPresentation.localizedStorageIssue(reason) { key, _ in "localized:" + key },
@@ -132,9 +133,28 @@ final class StorageFailurePresentationTests: XCTestCase {
     func testFailedDiscardExplainsRefusalUntilThisGenerationIsResolved() async throws {
         let model = try makeModel()
         let coordinator = try XCTUnwrap(model.coordinator)
+        var catalog = coordinator.snapshot().workspaceCatalog
+        let profileID = "discard-accounting-profile"
+        catalog.providerProfiles.append(.init(id: profileID, type: .openAI, credential: "synthetic-fixture-key"))
+        try coordinator.updateWorkspaceCatalog(catalog)
+        XCTAssertNil(coordinator.flushPendingPublication())
+        model.refreshLocalState()
+        let baseline = coordinator.snapshot()
+        let stateURL = directory.appendingPathComponent("state.json")
+        let baselineBytes = try Data(contentsOf: stateURL)
         try blockAtomicReplacement()
         model.saveClassificationSettings(enabled: false, maximumConcurrentTaggingRequests: 6)
+        let usage = ProviderRequestRecord(id: "discard-accounting-record", profileID: profileID,
+            provider: "openAI", model: "fixture-model", operation: "generateText",
+            endpoint: "https://example.invalid/fixture", method: "POST", statusCode: 200,
+            durationMilliseconds: 1, tokenCount: 3, outcome: "succeeded")
+        // This records a synthetic completed request, without any transport.
+        // Discard must retain its accounting, so the restored state differs
+        // from the intact disk baseline and genuinely needs a main-file write.
+        try model.appendProviderTestRecord(usage)
         let failed = try XCTUnwrap(coordinator.flushPendingPublication())
+        XCTAssertEqual(failed.phase, .unsaved)
+        XCTAssertEqual(try Data(contentsOf: stateURL), baselineBytes)
         let discarded = await model.discardStoragePublication(generation: failed.generation)
         XCTAssertFalse(discarded)
         let reason = try XCTUnwrap(model.storageActionIssue)
@@ -145,11 +165,53 @@ final class StorageFailurePresentationTests: XCTestCase {
         XCTAssertEqual(model.storageSnapshot["actionIssue"] as? String, reason)
         XCTAssertEqual(model.storagePublicationStatus?.phase, .unsaved)
         XCTAssertEqual(model.localState?.settings.maximumConcurrentTaggingRequests, 6)
+        XCTAssertEqual(coordinator.snapshot().workspaceCatalog.providerRequestRecords, [usage])
+        XCTAssertEqual(coordinator.snapshot().workspaceCatalog.tokenUsage.map(\.tokenCount), [3])
+        XCTAssertEqual(try Data(contentsOf: stateURL), baselineBytes)
         try restoreWriting()
         let recovered = await model.discardStoragePublication(generation: failed.generation)
         XCTAssertTrue(recovered)
         XCTAssertNil(model.storageActionIssue)
         XCTAssertNil(model.storagePublicationStatus)
+        XCTAssertEqual(model.localState?.settings, baseline.settings)
+        XCTAssertEqual(model.localState?.workspaceCatalog.providerRequestRecords, [usage])
+        XCTAssertEqual(model.localState?.workspaceCatalog.tokenUsage.map(\.tokenCount), [3])
+        let reopened = try makeModel()
+        XCTAssertEqual(reopened.localState?.settings, baseline.settings)
+        XCTAssertEqual(reopened.localState?.workspaceCatalog.providerRequestRecords, [usage])
+        XCTAssertEqual(reopened.localState?.workspaceCatalog.tokenUsage.map(\.tokenCount), [3])
+    }
+
+    func testDiscardIntactReadOnlyBaselineRestoresSessionWithoutReplacingFiles() async throws {
+        let model = try makeModel()
+        let coordinator = try XCTUnwrap(model.coordinator)
+        let baseline = coordinator.snapshot()
+        let stateURL = directory.appendingPathComponent("state.json")
+        let baselineBytes = try Data(contentsOf: stateURL)
+        let baselineAttributes = try FileManager.default.attributesOfItem(atPath: stateURL.path)
+        let baselineNames = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        try blockAtomicReplacement()
+        model.saveClassificationSettings(enabled: false, maximumConcurrentTaggingRequests: 6)
+        let failed = try XCTUnwrap(coordinator.flushPendingPublication())
+        XCTAssertEqual(failed.phase, .unsaved)
+        XCTAssertEqual(try Data(contentsOf: stateURL), baselineBytes)
+        let discarded = await model.discardStoragePublication(generation: failed.generation)
+        XCTAssertTrue(discarded, "An intact saved baseline needs no replacement to discard a session-only edit")
+        XCTAssertEqual(model.localState, baseline)
+        XCTAssertNil(model.storageActionIssue)
+        XCTAssertNil(model.storagePublicationStatus)
+        XCTAssertNil(coordinator.flushPendingPublication())
+        XCTAssertEqual(try Data(contentsOf: stateURL), baselineBytes)
+        let afterAttributes = try FileManager.default.attributesOfItem(atPath: stateURL.path)
+        XCTAssertEqual(afterAttributes[.systemFileNumber] as? NSNumber, baselineAttributes[.systemFileNumber] as? NSNumber)
+        XCTAssertEqual(afterAttributes[.modificationDate] as? Date, baselineAttributes[.modificationDate] as? Date)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), baselineNames)
+        let rootAttributes = try FileManager.default.attributesOfItem(atPath: directory.path)
+        XCTAssertEqual((rootAttributes[.posixPermissions] as? NSNumber)?.intValue, 0o500,
+            "Discard must not repair permissions just to accept an intact baseline")
+        XCTAssertTrue(model.activeClassificationTasks.isEmpty)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertEqual(model.chatGPTStatus.requestsToday, 0)
     }
 
     func testUnsavedCachedResultCannotRetireFailureBeforeDiscardOrDurableRetry() async throws {

@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "Nie udało się zapisać zmian klasyfikatora. Twoje zmiany są nadal dostępne w tej sesji. Spróbuj zapisać je ponownie lub odrzuć niezapisane zmiany.",
   "classifier.notice.storage.packageUnavailable": "Zapisany pakiet klasyfikatora jest niedostępny. Niezapisane zmiany zostały zachowane. Spróbuj zapisać je ponownie przed ich odrzuceniem.",
   "classifier.notice.storage.accountingRequiresSave": "Przy tych zmianach połączenia nie można bezpiecznie odrzucić danych użycia dostawcy. Niezapisane zmiany zostały zachowane. Najpierw spróbuj zapisać je ponownie.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "Nie można bezpiecznie przywrócić zapisanej historii wydań. Niezapisane zmiany zostały zachowane. Najpierw spróbuj zapisać je ponownie."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Nie można bezpiecznie przywrócić zapisanej historii wydań. Niezapisane zmiany zostały zachowane. Najpierw spróbuj zapisać je ponownie.",
+  "classifier.notice.storage.savedDataUnverified": "Nie udało się zweryfikować zapisanych danych klasyfikatora. Niezapisane zmiany zostały zachowane."
 }

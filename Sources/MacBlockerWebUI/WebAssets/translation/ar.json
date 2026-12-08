@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "تعذّر حفظ تغييرات المصنّف. لا تزال تغييراتك متاحة في هذه الجلسة. أعد محاولة الحفظ أو تجاهل التغييرات غير المحفوظة.",
   "classifier.notice.storage.packageUnavailable": "حزمة المصنّف المحفوظة غير متاحة. احتُفظ بتغييراتك غير المحفوظة؛ أعد محاولة حفظها قبل تجاهلها.",
   "classifier.notice.storage.accountingRequiresSave": "لا يمكن تجاهل استخدام المزوّد بأمان مع تغييرات الاتصال هذه. احتُفظ بتغييراتك غير المحفوظة؛ أعد محاولة الحفظ أولًا.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "لا يمكن استعادة سجل الإصدارات المحفوظ بأمان. احتُفظ بتغييراتك غير المحفوظة؛ أعد محاولة الحفظ أولًا."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "لا يمكن استعادة سجل الإصدارات المحفوظ بأمان. احتُفظ بتغييراتك غير المحفوظة؛ أعد محاولة الحفظ أولًا.",
+  "classifier.notice.storage.savedDataUnverified": "تعذّر التحقق من بيانات المصنّف المحفوظة. احتُفظ بتغييراتك غير المحفوظة."
 }

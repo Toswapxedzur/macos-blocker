@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "Sınıflandırıcı değişiklikleri kaydedilemedi. Değişiklikleriniz bu oturumda hâlâ kullanılabilir. Kaydetmeyi yeniden deneyin veya kaydedilmemiş değişiklikleri silin.",
   "classifier.notice.storage.packageUnavailable": "Kaydedilmiş sınıflandırıcı paketi kullanılamıyor. Kaydedilmemiş değişiklikleriniz korundu; bunları silmeden önce kaydetmeyi yeniden deneyin.",
   "classifier.notice.storage.accountingRequiresSave": "Bu bağlantı değişiklikleriyle birlikte sağlayıcı kullanımını güvenli biçimde silmek mümkün değil. Kaydedilmemiş değişiklikleriniz korundu; önce kaydetmeyi yeniden deneyin.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "Kaydedilmiş sürüm geçmişi güvenli biçimde geri yüklenemiyor. Kaydedilmemiş değişiklikleriniz korundu; önce kaydetmeyi yeniden deneyin."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "Kaydedilmiş sürüm geçmişi güvenli biçimde geri yüklenemiyor. Kaydedilmemiş değişiklikleriniz korundu; önce kaydetmeyi yeniden deneyin.",
+  "classifier.notice.storage.savedDataUnverified": "Kaydedilmiş sınıflandırıcı verileri doğrulanamadı. Kaydedilmemiş değişiklikleriniz korundu."
 }

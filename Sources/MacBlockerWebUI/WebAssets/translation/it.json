@@ -1396,5 +1396,6 @@
   "classifier.notice.storage.saveFailure": "Impossibile salvare le modifiche del classificatore. Le modifiche sono ancora disponibili in questa sessione. Riprova a salvarle o scarta le modifiche non salvate.",
   "classifier.notice.storage.packageUnavailable": "Il pacchetto del classificatore salvato non è disponibile. Le modifiche non salvate sono state conservate; riprova a salvarle prima di scartarle.",
   "classifier.notice.storage.accountingRequiresSave": "L’utilizzo del fornitore non può essere scartato in sicurezza con queste modifiche alla connessione. Le modifiche non salvate sono state conservate; riprova prima a salvarle.",
-  "classifier.notice.storage.releaseHistoryRequiresSave": "La cronologia delle versioni salvata non può essere ripristinata in sicurezza. Le modifiche non salvate sono state conservate; riprova prima a salvarle."
+  "classifier.notice.storage.releaseHistoryRequiresSave": "La cronologia delle versioni salvata non può essere ripristinata in sicurezza. Le modifiche non salvate sono state conservate; riprova prima a salvarle.",
+  "classifier.notice.storage.savedDataUnverified": "Non è stato possibile verificare i dati salvati del classificatore. Le modifiche non salvate sono state conservate."
 }
