@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 import VaultClassifierCore
 import VaultClassifierBridge
-import VaultClassifierResearch
+@testable import VaultClassifierResearch
 @testable import VaultClassifierApp
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -193,6 +193,49 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
         XCTAssertEqual(saved.code, code, file: file, line: line)
         XCTAssertEqual(saved.retryWithoutDispatch, false, file: file, line: line)
         XCTAssertEqual(saved.retryWhenSeen, false, file: file, line: line)
+    }
+
+    func testDailyLimitStaysVisibleUntilAutomaticRetryStarts() async throws {
+        let gate = ReservationResponseGate()
+        let (model, client, _) = try await makeModel(gate: gate)
+        let hub = RecoveryFixtureHub()
+        model.sharedHubClient = hub
+        try await observeLimitedItem(model)
+        let waiting = NativeVideoTagsBatchResponseItem(entryID: item.entryID, tags: [], failureCode: .limitReached)
+        XCTAssertEqual(hub.items.last, waiting)
+
+        let deadline = try XCTUnwrap(model.pendingCloudClassifications[key]?.nextAttemptAt)
+        let single = try pull(model, newAppearance: true)
+        XCTAssertEqual(single.failureCode, .limitReached)
+        XCTAssertFalse(single.pending)
+        let batch = NativeVideoTagsBatchRequest(platformID: "youtube", items: [item])
+        let reply = model.handleSharedHubRequest(.init(sourcePeerID: "fixture-browser", requestID: UUID().uuidString,
+            operation: .videoTagsBatch, bodyData: try JSONEncoder().encode(batch)))
+        let response = try JSONDecoder().decode(NativeVideoTagsBatchResponse.self,
+            from: JSONSerialization.data(withJSONObject: XCTUnwrap(reply.body)))
+        XCTAssertEqual(response.items, [waiting])
+        XCTAssertEqual(model.pendingCloudClassifications[key]?.nextAttemptAt, deadline)
+        let before = await gate.started
+        XCTAssertEqual(before, 0)
+
+        // UI autosave can submit a concurrency change in the same turn as a
+        // cap increase. The newest settings task must still wake the waiter.
+        try model.saveChatGPTUsageLimit(2)
+        model.saveClassificationSettings(enabled: true, maximumConcurrentTaggingRequests: 2)
+        await model.clientSettingsTask?.value
+        let appliedLimit = await client.classificationConcurrencyLimit()
+        XCTAssertEqual(appliedLimit, 2)
+        try await eventually { await gate.started == 1 }
+        XCTAssertEqual(hub.items.last, .init(entryID: item.entryID, tags: [], pending: true))
+        XCTAssertTrue(try pull(model).pending)
+        try assertConservativeReservation(model)
+        await gate.releaseAll()
+        try await eventually { hub.items.last?.tags.map(\.id) == ["games"] }
+        XCTAssertNil(hub.items.last?.failureCode)
+        XCTAssertFalse(try pull(model).pending)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        let after = await gate.started
+        XCTAssertEqual(after, 1)
     }
 
     func testReservationPrecedesModelDispatchAndSurvivesShutdownRestart() async throws {

@@ -8,6 +8,9 @@ extension VaultClassifierViewModel {
     /// only; it does not replay requests or rewrite any usage ledger.
     @discardableResult
     func applyClientSettings(wakeRecovery: Bool = false) -> Task<Void, Never> {
+        // A subsequent autosave can supersede the cap setter before it runs.
+        // Carry the wake through to the last applied settings revision.
+        if wakeRecovery { clientSettingsWakePending = true }
         clientSettingsRevision &+= 1
         let revision = clientSettingsRevision
         let previous = clientSettingsTask
@@ -19,9 +22,11 @@ extension VaultClassifierViewModel {
             await self.chatGPTClient?.setDailyRequestLimit(settings.chatGPTDailyRequestLimit)
             await self.chatGPTClient?.setMaximumConcurrentClassifications(settings.maximumConcurrentTaggingRequests)
             await self.apiKeyClassificationClient?.setMaximumConcurrentClassifications(settings.maximumConcurrentTaggingRequests)
-            if wakeRecovery, !self.isShuttingDown, self.clientSettingsRevision == revision {
+            if self.clientSettingsWakePending, !self.isShuttingDown, self.clientSettingsRevision == revision {
                 await self.refreshChatGPTStatus()
-                if self.clientSettingsRevision == revision { self.wakePendingClassificationRecovery() }
+                guard !self.isShuttingDown, self.clientSettingsRevision == revision else { return }
+                self.clientSettingsWakePending = false
+                self.wakePendingClassificationRecovery()
             }
         }
         clientSettingsTask = task
@@ -85,6 +90,7 @@ extension VaultClassifierViewModel {
                 try coordinator.discardPendingPublication(generation: generation)
             }.value
             if discarded {
+                clientSettingsWakePending = false
                 stopPendingClassificationRecovery()
                 refreshLocalState()
                 loadBackupConfiguration(from: coordinator.snapshot().backupConfiguration)

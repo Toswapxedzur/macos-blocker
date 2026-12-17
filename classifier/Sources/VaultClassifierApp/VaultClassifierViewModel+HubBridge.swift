@@ -78,8 +78,11 @@ extension VaultClassifierViewModel {
             }) == true else { return failure }
         }
         if failure.retryWithoutDispatch == true {
-            observeUndispatchedFailure(platformID: platformID, item: item)
-            return nil
+            // Keep recovery scheduled even when the browser can explain the wait.
+            var observed = item
+            observed.newAppearance = nil
+            observeUndispatchedFailure(platformID: platformID, item: observed)
+            return failure.code == .limitReached ? failure : nil
         }
         guard item.newAppearance == true, failure.retryWhenSeen == true else { return failure }
         return reserveClassificationRetry(key: key, item: item) ? nil : failure
@@ -208,7 +211,11 @@ extension VaultClassifierViewModel {
                         broadcastResolvedVideoTags(platformID: platformID, entryID: item.entryID, projection: projection)
                     } else if pendingCloudClassifications[key] != nil {
                         if let latest { pendingCloudClassifications[key]?.item = latest }
-                        broadcastRetryingVideoTags(platformID: platformID, entryIDs: [item.entryID])
+                        if failedCloudClassifications[key]?.code == .limitReached {
+                            broadcastFailedVideoTags(platformID: platformID, entryID: item.entryID, code: .limitReached)
+                        } else {
+                            broadcastRetryingVideoTags(platformID: platformID, entryIDs: [item.entryID])
+                        }
                     } else if let failure = failedCloudClassifications[key] {
                         // Better metadata arriving during a failed attempt must
                         // not turn a malformed answer into an immediate retry.

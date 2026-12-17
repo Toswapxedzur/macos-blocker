@@ -34,7 +34,7 @@ private actor RecoveryFixtureEngine: BatchClassificationEngine {
 }
 
 @MainActor
-private final class RecoveryFixtureHub: SharedHubConnection {
+final class RecoveryFixtureHub: SharedHubConnection {
     var onRequest: ((SharedHubClient.Request) -> SharedHubClient.Reply)?
     var onStateChange: (() -> Void)?
     var items: [NativeVideoTagsBatchResponseItem] = []

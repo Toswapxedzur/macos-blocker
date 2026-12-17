@@ -102,6 +102,7 @@ final class VaultClassifierViewModel: ObservableObject {
     var onStorageStateChange: (() -> Void)?
     var clientSettingsTask: Task<Void, Never>?
     var clientSettingsRevision: UInt64 = 0
+    var clientSettingsWakePending = false
     @Published var localState: LocalClassifierState?
     @Published var backupOwnerCode = ""
     @Published var backupDirectory = ""
