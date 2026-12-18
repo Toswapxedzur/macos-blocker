@@ -84,7 +84,11 @@ extension VaultClassifierViewModel {
             observeUndispatchedFailure(platformID: platformID, item: observed)
             return failure.showsRecoveryReason ? failure : nil
         }
-        guard item.newAppearance == true, failure.retryWhenSeen == true else { return failure }
+        // Explicit repair arms a known admission rejection for the next
+        // browser lookup, including a still-mounted card in public 4.0.1.
+        // Unknown outcomes continue to require a genuine new appearance.
+        let repairedDenial = failure.code == .accessDenied && failure.deniedBeforeInference == true
+        guard failure.retryWhenSeen == true, item.newAppearance == true || repairedDenial else { return failure }
         return reserveClassificationRetry(key: key, item: item) ? nil : failure
     }
 

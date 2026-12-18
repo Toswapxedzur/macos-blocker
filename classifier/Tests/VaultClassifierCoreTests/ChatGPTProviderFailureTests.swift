@@ -155,6 +155,36 @@ final class ChatGPTProviderFailureTests: XCTestCase {
         }
     }
 
+    func testOnlyPreStreamResponsesForbiddenIsAdmissionProof() async throws {
+        for (method, path, status, expected) in [
+            ("POST", "/responses", 403, true), ("GET", "/responses", 403, false),
+            ("POST", "/other", 403, false), ("POST", "/responses", 402, false)
+        ] {
+            let url = URL(string: "https://fixture.test/\(UUID().uuidString)/responses")!
+            ProviderFailureURLProtocol.install({ fixture in
+                fixture.receive(status: status, headers: ["x-request-id": "req_permission"])
+                let json = Data(#"{"error":{"code":"chatpass_v2_scope_not_authorized"}}"#.utf8)
+                for byte in json { fixture.client?.urlProtocol(fixture, didLoad: Data([byte])) }
+                fixture.client?.urlProtocolDidFinishLoading(fixture)
+            }, for: url)
+            defer { ProviderFailureURLProtocol.remove(for: url) }
+            let client = ChatGPTHTTPClient { _, consume in
+                let configuration = URLSessionConfiguration.ephemeral
+                configuration.protocolClasses = [ProviderFailureURLProtocol.self]
+                try await ChatGPTHTTP.send(URLRequest(url: url), configuration: configuration, consume: consume)
+            }
+            let plan = ChatGPTPlanProtocol.Request(url: URL(string: ChatGPTPlanProtocol.resource + path)!,
+                method: method, contentType: nil, body: nil)
+            do { _ = try await client.inference(plan, token: "fixture"); XCTFail("Expected rejection") }
+            catch {
+                let failure = try XCTUnwrap(error as? ChatGPTProviderFailure)
+                XCTAssertEqual(failure.requestID, "req_permission")
+                XCTAssertEqual(failure.code, "chatpass_v2_scope_not_authorized")
+                XCTAssertEqual(failure.deniedBeforeInference, expected)
+            }
+        }
+    }
+
     func testSinkCapturesChunkedErrorAndDoesNotPassItToSuccessfulConsumer() async throws {
         let capture = ProviderFailureChunkCapture()
         let json = try body(code: "subscription_sharing_usage_limit_exceeded")

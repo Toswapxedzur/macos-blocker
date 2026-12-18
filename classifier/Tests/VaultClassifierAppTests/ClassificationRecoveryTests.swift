@@ -495,8 +495,8 @@ final class ClassificationRecoveryTests: XCTestCase {
     func testOnlyCompletedMalformedAnswersGainReappearanceEligibility() async throws {
         let failures: [(any Error, Bool)] = [
             (CloudClassificationError.invalidOutput, true),
-            (ChatGPTPlanError.invalidResponse, true),
-            (ChatGPTPlanError.responseTooLarge, true),
+            (ChatGPTPlanError.invalidResponse, false),
+            (ChatGPTPlanError.responseTooLarge, false),
             (ChatGPTPlanError.incompleteStream, false),
             (URLError(.timedOut), false),
             (URLError(.networkConnectionLost), false),

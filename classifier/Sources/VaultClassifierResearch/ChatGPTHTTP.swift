@@ -20,7 +20,16 @@ public struct ChatGPTHTTPClient: Sendable {
         let stream = LockedStream(maximumTextBytes: maximumTextBytes)
         var prepared = try request(plan, token: token)
         if withoutDeadline { prepared.timeoutInterval = .infinity }
-        try await sender(prepared) { try stream.append($0) }
+        do {
+            try await sender(prepared) { try stream.append($0) }
+        } catch var failure as ChatGPTProviderFailure {
+            // A direct 403 before SSE rejects admission. A partial stream,
+            // a 402, and a lost response carry no such proof.
+            failure.deniedBeforeInference = failure.statusCode == 403 && failure.kind == .accessDenied
+                && plan.method == "POST" && plan.url.absoluteString == ChatGPTPlanProtocol.resource + "/responses"
+                && !stream.receivedBytes
+            throw failure
+        }
         return try stream.finish()
     }
 
@@ -54,8 +63,16 @@ private final class LockedData: @unchecked Sendable {
 private final class LockedStream: @unchecked Sendable {
     private let lock = NSLock(); private var parser = ChatGPTPlanStream()
     private let maximumTextBytes: Int
+    private var started = false
+    var receivedBytes: Bool { lock.withLock { started } }
     init(maximumTextBytes: Int) { self.maximumTextBytes = maximumTextBytes }
-    func append(_ bytes: Data) throws { try lock.withLock { try parser.append(bytes); if parser.text.utf8.count > maximumTextBytes { throw ChatGPTPlanError.responseTooLarge } } }
+    func append(_ bytes: Data) throws {
+        try lock.withLock {
+            if !bytes.isEmpty { started = true }
+            try parser.append(bytes)
+            if parser.text.utf8.count > maximumTextBytes { throw ChatGPTPlanError.responseTooLarge }
+        }
+    }
     func finish() throws -> (String, Int?, [RuleAICitation]) { try lock.withLock { (try parser.finish(), parser.totalTokens, parser.citations) } }
 }
 

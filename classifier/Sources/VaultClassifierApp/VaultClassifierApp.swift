@@ -25,6 +25,9 @@ struct FailedCloudClassification: Codable {
     /// Only a request proven not to have reached the model may wait for
     /// automatic recovery. Loading this flag never activates saved work.
     var retryWithoutDispatch: Bool? = nil
+    /// A pre-inference rejection or a local hold for that rejection needs
+    /// explicit repair. It is never eligible for timer-driven replay.
+    var deniedBeforeInference: Bool? = nil
     /// A model-selection repair permits reappearance only under that group's
     /// repaired configuration. Discard/restart must not arm its old model.
     var retryModelRepair: ModelRepair? = nil

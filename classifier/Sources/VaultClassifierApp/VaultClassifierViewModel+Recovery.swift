@@ -41,13 +41,9 @@ extension VaultClassifierViewModel {
     }
 
     static func isMalformedClassificationAnswer(_ error: any Error) -> Bool {
-        let underlying = classificationUnderlyingError(error)
-        if let cloud = underlying as? CloudClassificationError { return cloud == .invalidOutput }
-        guard let plan = underlying as? ChatGPTPlanError else { return false }
-        switch plan {
-        case .invalidResponse, .responseTooLarge: return true
-        default: return false
-        }
+        // Only the classification decoder runs after response.completed.
+        // A malformed or oversized SSE frame may be a partial transmission.
+        (classificationUnderlyingError(error) as? CloudClassificationError) == .invalidOutput
     }
 
     func classificationRecoveryContext(platformID: String) -> ClassificationRecoveryContext? {
@@ -96,7 +92,11 @@ extension VaultClassifierViewModel {
         let chatGPTSelected = coordinator?.snapshot().workspaceCatalog.classifierTypes.contains {
             $0.applicablePlatformIDs.contains(platformID) && $0.classificationProvider == .chatGPT
         } == true
-        let undispatched = chatGPTSelected && failedAttempt?.dispatched == false
+        // An explicit repair can leave a timed Retry-After in force. That
+        // local wait carries the old reason but is not a new refusal.
+        let denied = chatGPTSelected && failedAttempt?.retryAt == nil
+            && (failedAttempt?.underlying as? ChatGPTProviderFailure)?.deniedBeforeInference == true
+        let undispatched = chatGPTSelected && !denied && failedAttempt?.dispatched == false
         // The engine wrapper proves both the provider and a completed dispatched
         // attempt. A generic invalidOutput could belong to another provider.
         let malformed = failedAttempt?.dispatched == true && Self.isMalformedClassificationAnswer(error)
@@ -105,7 +105,7 @@ extension VaultClassifierViewModel {
         classificationIssueOwner = (key, message)
         failedCloudClassifications[key] = .init(platform: platformID, item: item,
             code: Self.taggingFailureCode(error), retryWhenSeen: malformed,
-            retryWithoutDispatch: undispatched)
+            retryWithoutDispatch: undispatched, deniedBeforeInference: denied ? true : nil)
         if undispatched {
             let failures = min((pendingCloudClassifications[key]?.failures ?? 0) + 1, 5)
             let backoff = Date().addingTimeInterval(ChatGPTRecoveryPending.delay(attempt: failures))
@@ -145,6 +145,7 @@ extension VaultClassifierViewModel {
         reserved.item = item
         reserved.retryWithoutDispatch = false
         reserved.retryWhenSeen = false
+        reserved.deniedBeforeInference = nil
         failedCloudClassifications[key] = reserved
         guard persistFailedClassifications() else {
             failedCloudClassifications[key] = previous

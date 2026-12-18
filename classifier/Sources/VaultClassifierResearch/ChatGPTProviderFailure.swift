@@ -15,6 +15,9 @@ public struct ChatGPTProviderFailure: Error, LocalizedError, Sendable, Equatable
     public let requestID: String?
     public let retryAfter: Date?
     public let kind: Kind
+    /// Set only at the Responses transport boundary. Never infer this from
+    /// a persisted diagnostic, a generic access error, or a stream event.
+    public internal(set) var deniedBeforeInference = false
 
     static let maximumBodyBytes = 16 * 1024
     static let maximumIdentifierBytes = 128

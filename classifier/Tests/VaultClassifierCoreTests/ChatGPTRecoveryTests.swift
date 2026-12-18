@@ -99,6 +99,63 @@ final class ChatGPTRecoveryTests: XCTestCase {
         throw FixtureError.waitExpired
     }
 
+    func testAdmissionDenialRestoresDailySlotButRequiresRepairAcrossRepeatedAttempts() async throws {
+        let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed()
+        let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+        let client = try ChatGPTAccountClient(directory: root, dailyRequestLimit: 1, http: .init { request, consume in
+            if calls.record(request) <= 2 {
+                throw ChatGPTProviderFailure(statusCode: 403, code: "subscription_sharing_user_not_eligible")
+            }
+            try consume(stream)
+        }, now: { clock.now() })
+        let classifier = await engine(client)
+        for attempt in 1...2 {
+            do { _ = try await classifier.classify(request()); XCTFail("Expected denial") }
+            catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.dispatched, true) }
+            let held = await client.status()
+            XCTAssertTrue(held.needsRetry)
+            XCTAssertEqual(held.requestsToday, 0)
+            clock.advance(300)
+            do { _ = try await classifier.classify(request("Another video")); XCTFail("Expected hold") }
+            catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.dispatched, false) }
+            XCTAssertEqual(calls.modelCount, attempt)
+            await client.retryFailedRequests()
+        }
+        let result = try await classifier.classify(request())
+        XCTAssertEqual(result.tags.map(\.name), ["Games"])
+        let final = await client.status()
+        XCTAssertEqual(final.requestsToday, 1)
+        XCTAssertEqual(calls.modelCount, 3)
+        await client.shutdown()
+        let reopened = try ChatGPTAccountClient(directory: root, now: { clock.now() })
+        let saved = await reopened.status()
+        XCTAssertEqual(saved.requestsToday, 1)
+        await reopened.shutdown()
+    }
+
+    func testAmbiguousOutcomesDoNotReleaseReservedUsage() async throws {
+        for status in [200, 402, 403, 429, 503] {
+            let clock = RecoveryClock(), calls = RecoveryCalls()
+            let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+            let client = try ChatGPTAccountClient(directory: root, dailyRequestLimit: 1, http: .init { request, consume in
+                _ = calls.record(request)
+                if status == 403 { try consume(Data("data: ".utf8)) }
+                throw ChatGPTProviderFailure(statusCode: status, code: "subscription_sharing_user_not_eligible")
+            }, now: { clock.now() })
+            let classifier = await engine(client)
+            do { _ = try await classifier.classify(request()); XCTFail("Expected failure") }
+            catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.dispatched, true) }
+            let failed = await client.status()
+            XCTAssertEqual(failed.requestsToday, 1, "HTTP \(status)")
+            await client.retryFailedRequests()
+            clock.advance(180)
+            do { _ = try await classifier.classify(request()); XCTFail("Daily limit must hold") }
+            catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.dispatched, false) }
+            XCTAssertEqual(calls.modelCount, 1)
+            await client.shutdown()
+        }
+    }
+
     func testRateLimitHonorsRetryAfterAndExplicitRetryCannotBypassIt() async throws {
         let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed()
         let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
@@ -190,7 +247,132 @@ final class ChatGPTRecoveryTests: XCTestCase {
         try await checkRenewalBackoff(statusCode: 503)
     }
 
-    func testDispatchedDenialDelaysOnlyFutureWorkAndHonorsRetryAfter() async throws {
+    func testRestartHoldsOtherCardsAndRepairKeepsDeadlineAcrossAnotherRestart() async throws {
+        let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed()
+        let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+        let until = clock.now().addingTimeInterval(120)
+        let http = ChatGPTHTTPClient { req, consume in
+            if calls.record(req) == 1 { throw ChatGPTProviderFailure(statusCode: 403, retryAfter: until) }
+            try consume(stream)
+        }
+        let first = try ChatGPTAccountClient(directory: root, http: http, now: { clock.now() })
+        do { _ = try await engine(first).classify(request()); XCTFail("Expected denial") } catch {}
+        await first.shutdown()
+        // Last-error diagnostics are not the source of the admission policy.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("last-request-failure.json"))
+        let held = try ChatGPTAccountClient(directory: root, http: http, now: { clock.now() })
+        let status = await held.status()
+        XCTAssertTrue(status.needsRetry)
+        XCTAssertEqual(status.recoveryAt, until)
+        do { _ = try await engine(held).classify(request("B")); XCTFail("Account must remain held") }
+        catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.dispatched, false) }
+        await held.retryFailedRequests()
+        await held.shutdown()
+        let repaired = try ChatGPTAccountClient(directory: root, http: http, now: { clock.now() })
+        let waiting = await repaired.status()
+        XCTAssertFalse(waiting.needsRetry)
+        XCTAssertEqual(waiting.recoveryAt, until)
+        clock.advance(119)
+        do { _ = try await engine(repaired).classify(request("B")); XCTFail("Provider wait still applies") }
+        catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.retryAt, until) }
+        XCTAssertEqual(calls.modelCount, 1)
+        clock.advance(1)
+        _ = try await engine(repaired).classify(request("B"))
+        let done = await repaired.status()
+        XCTAssertEqual(done.requestsToday, 1)
+        XCTAssertEqual(calls.modelCount, 2)
+        await repaired.shutdown()
+    }
+
+    func testDisconnectDuringDefinitiveDenialReleasesOnlyItsOwnSlot() async throws {
+        let clock = RecoveryClock(), gate = RecoveryResponseGate()
+        let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+        let client = try ChatGPTAccountClient(directory: root, http: .init { _, _ in
+            await gate.begin()
+            // Simulate a completed 403 whose actor callback races disconnect.
+            while !Task.isCancelled { await Task.yield() }
+            throw ChatGPTProviderFailure(statusCode: 403)
+        }, now: { clock.now() })
+        let classifier = await engine(client), item = request()
+        let task = Task { try await classifier.classify(item) }
+        defer { task.cancel() }
+        try await eventually { await gate.started == 1 }
+        try await client.disconnect()
+        do { _ = try await task.value; XCTFail("Disconnected caller cannot receive a result") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        let status = await client.status()
+        XCTAssertFalse(status.connected)
+        XCTAssertFalse(status.needsRetry)
+        XCTAssertEqual(status.requestsToday, 0)
+        await client.shutdown()
+        let reopened = try ChatGPTAccountClient(directory: root, now: { clock.now() })
+        let saved = await reopened.status()
+        XCTAssertEqual(saved.requestsToday, 0)
+        XCTAssertFalse(saved.needsRetry)
+        await reopened.shutdown()
+    }
+
+    func testLateAdmissionDenialCannotEraseConcurrentSuccessOrNextDayUsage() async throws {
+        for newDay in [false, true] {
+            let clock = RecoveryClock(), calls = RecoveryCalls(), gate = RecoveryResponseGate()
+            let stream = try completed()
+            let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+            let renewed = renewedCredential
+            let client = try ChatGPTAccountClient(directory: root, dailyRequestLimit: 2, maximumConcurrentClassifications: 2,
+                http: .init { request, consume in
+                    if request.url == ChatGPTPlanProtocol.tokenEndpoint { try consume(renewed); return }
+                    if calls.record(request) == 1 {
+                        await gate.begin(); try await gate.wait()
+                        throw ChatGPTProviderFailure(statusCode: 403)
+                    }
+                    try consume(stream)
+                }, now: { clock.now() })
+            let classifier = await engine(client), slow = request("Late refusal")
+            let late = Task { try await classifier.classify(slow) }
+            defer { late.cancel() }
+            try await eventually { await gate.started == 1 }
+            if newDay { clock.advance(86_400) }
+            _ = try await classifier.classify(request("Other success"))
+            let during = await client.status()
+            XCTAssertEqual(during.requestsToday, newDay ? 1 : 2)
+            await gate.releaseAll()
+            do { _ = try await late.value; XCTFail("Expected 403") }
+            catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.dispatched, true) }
+            let after = await client.status()
+            XCTAssertEqual(after.requestsToday, 1)
+            XCTAssertTrue(after.needsRetry)
+            await client.shutdown()
+            let reopened = try ChatGPTAccountClient(directory: root, now: { clock.now() })
+            let saved = await reopened.status()
+            XCTAssertEqual(saved.requestsToday, 1)
+            await reopened.shutdown()
+        }
+    }
+
+    func testRejectedSlotCannotOverwriteChangedLedger() async throws {
+        let clock = RecoveryClock()
+        let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+        let usage = root.appendingPathComponent("usage.json")
+        let future = Data(#"{"schemaVersion":42,"requests":9,"day":"2026-11-30"}"#.utf8)
+        let client = try ChatGPTAccountClient(directory: root, http: .init { _, _ in
+            try future.write(to: usage, options: .atomic)
+            throw ChatGPTProviderFailure(statusCode: 403)
+        }, now: { clock.now() })
+        let classifier = await engine(client)
+        do { _ = try await classifier.classify(request()); XCTFail("Expected 403") }
+        catch {
+            let failure = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+            XCTAssertEqual((failure.underlying as? ChatGPTProviderFailure)?.statusCode, 403)
+        }
+        XCTAssertEqual(try Data(contentsOf: usage), future)
+        let held = await client.status()
+        XCTAssertEqual(held.requestsToday, 1)
+        XCTAssertTrue(held.needsRetry)
+        XCTAssertNotEqual(held.issue, held.lastProviderFailure?.localizedDescription)
+        await client.shutdown()
+    }
+
+    func testAdmissionDenialRequiresRepairAndHonorsRetryAfter() async throws {
         let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed()
         let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
         let until = clock.now().addingTimeInterval(90)
@@ -208,7 +390,8 @@ final class ChatGPTRecoveryTests: XCTestCase {
         }
         let waiting = await client.status()
         XCTAssertEqual(waiting.recoveryAt, until)
-        XCTAssertFalse(waiting.needsRetry)
+        XCTAssertTrue(waiting.needsRetry)
+        XCTAssertEqual(waiting.requestsToday, 0)
         await client.retryFailedRequests()
         clock.advance(89)
         do { _ = try await classifier.classify(request("Second")); XCTFail("Server wait still active") }
@@ -300,6 +483,11 @@ final class ChatGPTRecoveryTests: XCTestCase {
                     XCTAssertTrue(status.needsRetry)
                     XCTAssertEqual(status.issue, ChatGPTProviderFailure(statusCode: 401).localizedDescription)
                 } else {
+                    let reopened = try ChatGPTAccountClient(directory: root, now: { clock.now() })
+                    let restored = await reopened.status()
+                    XCTAssertTrue(restored.needsRetry)
+                    XCTAssertEqual(restored.recoveryAt, until)
+                    await reopened.shutdown()
                     await client.retryFailedRequests()
                     clock.advance(119)
                     do { _ = try await classifier.classify(request("new card")); XCTFail("Must honor Retry-After") }

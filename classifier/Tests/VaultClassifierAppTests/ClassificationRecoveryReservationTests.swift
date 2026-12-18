@@ -93,7 +93,8 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
     }
 
     private func makeClient(at root: URL, gate: ReservationResponseGate, limited: Bool,
-                            malformedFirst: Bool = false, renewal: ReservationResponseGate? = nil) throws -> ChatGPTAccountClient {
+                            malformedFirst: Bool = false, renewal: ReservationResponseGate? = nil, denyFirst: Bool = false,
+                            waitAfterDenial: TimeInterval? = nil, brokenStream: Bool = false) throws -> ChatGPTAccountClient {
         let accountRoot = root.appendingPathComponent("account")
         if !FileManager.default.fileExists(atPath: accountRoot.appendingPathComponent("account.json").path) {
             try writeSyntheticCredential(at: accountRoot, expired: renewal != nil)
@@ -120,6 +121,14 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
                 }
                 XCTAssertEqual(request.url?.host, "api.openai.com")
                 let ordinal = await gate.begin()
+                if brokenStream {
+                    try consume(Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"part\"}\n\n".utf8))
+                    try consume(Data("data: {broken}\n\n".utf8))
+                    return
+                }
+                if denyFirst && ordinal == 1 {
+                    throw ChatGPTProviderFailure(statusCode: 403, retryAfter: waitAfterDenial.map { Date().addingTimeInterval($0) })
+                }
                 if malformedFirst && ordinal == 1 { try consume(malformed); return }
                 try await gate.wait()
                 try consume(valid)
@@ -130,10 +139,12 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
 
     private func makeModel(gate: ReservationResponseGate, limited: Bool = true,
                            malformedFirst: Bool = false, location: URL? = nil,
-                           renewal: ReservationResponseGate? = nil) async throws
+                           renewal: ReservationResponseGate? = nil, denyFirst: Bool = false,
+                           waitAfterDenial: TimeInterval? = nil, brokenStream: Bool = false) async throws
         -> (VaultClassifierViewModel, ChatGPTAccountClient, ReservationEngineEntries) {
         let root = location ?? directory!
-        let client = try makeClient(at: root, gate: gate, limited: limited, malformedFirst: malformedFirst, renewal: renewal)
+        let client = try makeClient(at: root, gate: gate, limited: limited, malformedFirst: malformedFirst, renewal: renewal,
+                                    denyFirst: denyFirst, waitAfterDenial: waitAfterDenial, brokenStream: brokenStream)
         let model = try VaultClassifierViewModel(headlessVaultDirectory: root)
         models.append(model)
         let status = await client.status()
@@ -199,6 +210,114 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
         XCTAssertEqual(saved.code, code, file: file, line: line)
         XCTAssertEqual(saved.retryWithoutDispatch, false, file: file, line: line)
         XCTAssertEqual(saved.retryWhenSeen, false, file: file, line: line)
+    }
+
+    func testBrokenPartialStreamCannotReplayOnReappearance() async throws {
+        let gate = ReservationResponseGate()
+        let (model, client, _) = try await makeModel(gate: gate, limited: false, brokenStream: true)
+        XCTAssertTrue(try pull(model).pending)
+        try await eventually { model.failedCloudClassifications[self.key] != nil
+            && !model.inFlightVideoClassifications.contains(self.key) }
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .invalidResponse)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        let status = await client.status(), started = await gate.started
+        XCTAssertEqual(started, 1)
+        XCTAssertEqual(status.requestsToday, 1)
+        try assertConservativeReservation(model, code: .invalidResponse)
+    }
+
+    func testExplicitRepairDuringServerWaitDoesNotNeedASecondRetry() async throws {
+        let gate = ReservationResponseGate()
+        let (model, client, _) = try await makeModel(gate: gate, limited: false, denyFirst: true, waitAfterDenial: 2.3)
+        XCTAssertTrue(try pull(model).pending)
+        try await eventually { model.failedCloudClassifications[self.key]?.deniedBeforeInference == true
+            && !model.inFlightVideoClassifications.contains(self.key) }
+        let held = await client.status()
+        let deadline = try XCTUnwrap(held.recoveryAt)
+        await model.resumeChatGPTClassificationsForVisibleEntries()
+        XCTAssertTrue(try pull(model).pending)
+        try await eventually { !model.inFlightVideoClassifications.contains(self.key) }
+        let scheduled = try XCTUnwrap(model.pendingCloudClassifications[key]?.nextAttemptAt)
+        XCTAssertGreaterThanOrEqual(scheduled, deadline)
+        let before = await gate.started
+        XCTAssertEqual(before, 1)
+        try await eventually { await gate.started == 2 }
+        XCTAssertGreaterThanOrEqual(Date(), deadline)
+        await gate.releaseAll()
+        try await eventually { !model.inFlightVideoClassifications.contains(self.key) }
+        XCTAssertEqual(try pull(model).tags.map(\.id), ["games"])
+        let status = await client.status()
+        XCTAssertEqual(status.requestsToday, 1)
+        XCTAssertFalse(status.needsRetry)
+    }
+
+    func testAdmissionDenialRemainsHeldOnRestartWithoutExplicitRepair() async throws {
+        let firstGate = ReservationResponseGate()
+        let (first, original, _) = try await makeModel(gate: firstGate, limited: false, denyFirst: true)
+        XCTAssertTrue(try pull(first).pending)
+        try await eventually { first.failedCloudClassifications[self.key]?.deniedBeforeInference == true
+            && !first.inFlightVideoClassifications.contains(self.key) }
+        await first.shutdown()
+        await original.shutdown()
+        let gate = ReservationResponseGate()
+        let (reopened, client, _) = try await makeModel(gate: gate, limited: false)
+        let status = await client.status()
+        XCTAssertEqual(status.requestsToday, 0)
+        XCTAssertTrue(status.needsRetry)
+        XCTAssertEqual(try pull(reopened, newAppearance: true).failureCode, .accessDenied)
+        XCTAssertTrue(reopened.pendingCloudClassifications.isEmpty)
+        let count = await gate.started
+        XCTAssertEqual(count, 0)
+        await reopened.resumeChatGPTClassificationsForVisibleEntries()
+        XCTAssertTrue(try pull(reopened).pending)
+        try await eventually { await gate.started == 1 }
+        try assertConservativeReservation(reopened, code: .accessDenied)
+        await gate.releaseAll()
+        try await eventually { !reopened.inFlightVideoClassifications.contains(self.key) }
+        XCTAssertEqual(try pull(reopened).tags.map(\.id), ["games"])
+    }
+
+    func testAdmissionDenialWaitsForRepairThenOnlyObservedCardRetriesOnce() async throws {
+        let gate = ReservationResponseGate()
+        let (model, client, _) = try await makeModel(gate: gate, limited: false, denyFirst: true)
+        let hub = RecoveryFixtureHub()
+        model.sharedHubClient = hub
+        XCTAssertTrue(try pull(model, newAppearance: true).pending)
+        try await eventually { hub.items.last?.failureCode == .accessDenied }
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertTrue(model.failedCloudClassifications[key]?.deniedBeforeInference == true)
+        let held = await client.status()
+        XCTAssertTrue(held.needsRetry)
+        XCTAssertEqual(held.requestsToday, 0)
+        // Fresh input, a browser refresh, and the recovery timer cannot probe a blocked account.
+        model.queueVideoClassification(platformID: "youtube", items: [second])
+        let other = VaultClassifierViewModel.inFlightKey("youtube", second.entryID)
+        try await eventually { model.failedCloudClassifications[other] != nil }
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        model.runPendingClassificationRecovery(now: .distantFuture)
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .accessDenied)
+        let firstCount = await gate.started
+        XCTAssertEqual(firstCount, 1)
+        await model.resumeChatGPTClassificationsForVisibleEntries()
+        let afterRepair = await gate.started
+        XCTAssertEqual(afterRepair, 1)
+        XCTAssertTrue(try pull(model).pending)
+        XCTAssertTrue(try pull(model, newAppearance: true).pending)
+        try await eventually { await gate.started == 2 }
+        try assertConservativeReservation(model, code: .accessDenied)
+        let saved = try XCTUnwrap(model.classificationFailureStore?.load(coordinator: XCTUnwrap(model.coordinator)))
+        XCTAssertNil(saved[key]?.deniedBeforeInference)
+        XCTAssertTrue(saved[other]?.deniedBeforeInference == true)
+        await gate.releaseAll()
+        try await eventually { hub.items.last?.tags.map(\.id) == ["games"] }
+        XCTAssertNil(model.coordinator?.flushPendingPublication())
+        model.refreshStoragePublicationStatus()
+        XCTAssertEqual(try pull(model).tags.map(\.id), ["games"])
+        let final = await client.status(), count = await gate.started
+        XCTAssertEqual(final.requestsToday, 1)
+        XCTAssertEqual(count, 2)
+        XCTAssertNil(model.failedCloudClassifications[key])
+        XCTAssertNotNil(model.failedCloudClassifications[other])
     }
 
     func testDeniedRenewalRecoversVisibleCardOnTimerWithoutManualActions() async throws {

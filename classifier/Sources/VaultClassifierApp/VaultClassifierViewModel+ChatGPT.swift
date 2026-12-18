@@ -36,6 +36,21 @@ extension VaultClassifierViewModel {
         guard !isShuttingDown else { return }
         let previous = chatGPTStatus
         if let client = chatGPTClient { chatGPTStatus = await client.status() }
+        if let signIn = chatGPTStatus.lastInteractiveSignIn, signIn != previous.lastInteractiveSignIn,
+           chatGPTStatus.connected && chatGPTStatus.planUsageEnabled && !chatGPTStatus.needsRetry,
+           let coordinator {
+            // A confirmed interactive grant repairs only rejected cards for
+            // the selected account. Startup and token refresh do not arm them.
+            let platforms = Set(coordinator.snapshot().workspaceCatalog.classifierTypes.filter {
+                $0.classificationProvider == .chatGPT && $0.chatGPT.accountID == chatGPTStatus.accountID
+            }.flatMap(\.applicablePlatformIDs))
+            let prior = failedCloudClassifications
+            for (key, failure) in prior where platforms.contains(failure.platform)
+                && failure.deniedBeforeInference == true && failure.retryWhenSeen != true {
+                failedCloudClassifications[key]?.retryWhenSeen = true
+            }
+            if !persistFailedClassifications() { failedCloudClassifications = prior }
+        }
         apiKeyClassificationStatus = await apiKeyClassificationClient?.status()
         reconcilePendingClassifications()
         if (!previous.connected && chatGPTStatus.connected)
