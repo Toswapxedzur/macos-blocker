@@ -130,9 +130,11 @@ extension VaultClassifierViewModel {
     }
 
     func retireDurablyResolvedFailures() {
+        guard !failedCloudClassifications.isEmpty, let coordinator else { return }
         let original = failedCloudClassifications
         var changed = false
-        for failure in Array(original.values) {
+        let candidates = ClassificationFailureStore.CacheCandidates(coordinator)
+        for (key, failure) in original where candidates.mayMatch(key, failure.item) {
             changed = retireDurablyResolvedFailure(platformID: failure.platform,
                 entryID: failure.item.entryID, persist: false) || changed
         }

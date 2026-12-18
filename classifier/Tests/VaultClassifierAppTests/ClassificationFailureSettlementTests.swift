@@ -85,6 +85,52 @@ final class ClassificationFailureSettlementTests: XCTestCase {
         XCTAssertFalse(reopened.coordinator?.snapshot().workspaceCatalog.videoClassifications.contains { $0.entryID == failed.entryID } == true, file: file, line: line)
     }
 
+    func testLargeMixedFailureBacklogKeepsOnlyUnresolvedItemsAcrossSaveAndReload() async throws {
+        let model = try makeModel()
+        let coordinator = try XCTUnwrap(model.coordinator)
+        _ = try coordinator.submitCorrection(classifierTypeID: "settlement-type", platformID: "youtube",
+            entryID: good.entryID, correctTagIDs: ["games"])
+        var catalog = coordinator.snapshot().workspaceCatalog
+        let row = try XCTUnwrap(catalog.videoClassifications.first)
+        let type = try XCTUnwrap(catalog.classifierTypes.first { $0.id == row.classifierTypeID })
+        for i in 0..<4999 {
+            var copy = row
+            copy.id = "saved-\(i)"
+            copy.entryID = String(format: i < 1116 ? "youtube:video:f%010d" : "youtube:video:s%010d", i)
+            if i < 1116 {
+                copy.source = .model
+                copy.modelVersion = type.cloudModelVersion + "+p7"
+                copy.inputFingerprint = String(repeating: "0", count: 64)
+            }
+            catalog.videoClassifications.append(copy)
+        }
+        try coordinator.updateWorkspaceCatalog(catalog)
+        XCTAssertNil(coordinator.flushPendingPublication())
+        XCTAssertEqual(coordinator.snapshot().workspaceCatalog.videoClassifications.count, 5000)
+        let count = 12_141
+        for i in 0..<count {
+            let id = String(format: "youtube:video:f%010d", i)
+            let item = NativeVideoTagsBatchItem(entryID: id, creatorID: failed.creatorID, title: "Failure")
+            model.failedCloudClassifications[VaultClassifierViewModel.inFlightKey("youtube", id)] =
+                .init(platform: "youtube", item: item, code: .serviceUnavailable, retryWithoutDispatch: true)
+        }
+        let key = VaultClassifierViewModel.inFlightKey("youtube", good.entryID)
+        model.failedCloudClassifications[key] = .init(platform: "youtube", item: good, code: .taggingFailed)
+        let candidates = ClassificationFailureStore.CacheCandidates(coordinator)
+        let possible = model.failedCloudClassifications.filter { candidates.mayMatch($0.key, $0.value.item) }
+        XCTAssertEqual(Set(possible.keys), [key])
+        let start = Date()
+        model.refreshStoragePublicationStatus()
+        XCTAssertNil(model.failedCloudClassifications[key])
+        XCTAssertEqual(model.failedCloudClassifications.count, count)
+        let reload = try XCTUnwrap(model.classificationFailureStore).load(coordinator: coordinator)
+        XCTAssertEqual(reload.count, count)
+        XCTAssertTrue(reload.values.allSatisfy { $0.retryWithoutDispatch == true })
+        XCTAssertTrue(model.inFlightVideoClassifications.isEmpty)
+        let elapsed = Date().timeIntervalSince(start)
+        print("Mixed backlog settlement and reload seconds", elapsed)
+    }
+
     func testAllErrorsCarryFailureStatusWithoutSavingFalseDecisions() async throws {
         let model = try makeModel(), engine = SettlementLLM(.allFail)
         model.coordinator?.setFixtureEngine(engine)

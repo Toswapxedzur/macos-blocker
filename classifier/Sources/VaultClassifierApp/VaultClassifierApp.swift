@@ -56,19 +56,56 @@ final class ClassificationFailureStore {
               let snapshot = try? JSONDecoder().decode(Snapshot.self, from: payload),
               snapshot.version == 1 else { return [:] }
         var result: [String: FailedCloudClassification] = [:]
+        guard !snapshot.failures.isEmpty else { return result }
+        let candidates = CacheCandidates(coordinator)
         for failure in snapshot.failures {
             let request = NativeVideoTagsBatchRequest(platformID: failure.platform, items: [failure.item])
             guard (try? request.validate()) != nil else { continue }
             guard coordinator.hasClassifierTypes(platformID: failure.platform) else { continue }
             let item = failure.item
-            let input = VideoClassificationPipeline.Input(title: item.title, summary: item.summary,
-                text: item.text, entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)
-            guard coordinator.cachedVideoTags(platformID: failure.platform, entryID: item.entryID,
-                input: input) == nil else { continue }
-            result[VaultClassifierViewModel.inFlightKey(failure.platform, failure.item.entryID)] = failure
+            let key = VaultClassifierViewModel.inFlightKey(failure.platform, item.entryID)
+            if candidates.mayMatch(key, item) {
+                let input = VideoClassificationPipeline.Input(title: item.title, summary: item.summary,
+                    text: item.text, entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)
+                guard coordinator.cachedVideoTags(platformID: failure.platform, entryID: item.entryID,
+                    input: input) == nil else { continue }
+            }
+            result[key] = failure
         }
         if result.count != snapshot.failures.count { try? save(result) }
         return result
+    }
+
+    // A save can notify the UI several times. Don't scan all retained rows
+    // for each failed video. This short-lived index only rules out misses.
+    // All possible matches still go through the coordinator's current checks.
+    @MainActor
+    struct CacheCandidates {
+        private var rows: [String: [VideoClassification]] = [:]
+        private var creatorNames: [String: String] = [:]
+
+        init(_ coordinator: LocalClassifierCoordinator) {
+            let catalog = coordinator.snapshot().workspaceCatalog
+            for row in catalog.videoClassifications {
+                let key = VaultClassifierViewModel.inFlightKey(row.platformID, row.entryID)
+                rows[key, default: []].append(row)
+            }
+            // Match collectedEntry's first dataset/entry ordering.
+            for dataset in catalog.datasets {
+                for entry in dataset.collectedEntries {
+                    let key = VaultClassifierViewModel.inFlightKey(entry.platformID, entry.entryID)
+                    if rows[key] != nil, creatorNames[key] == nil { creatorNames[key] = entry.creatorName }
+                }
+            }
+        }
+
+        func mayMatch(_ key: String, _ item: NativeVideoTagsBatchItem) -> Bool {
+            guard let matches = rows[key] else { return false }
+            if matches.contains(where: { $0.source == .humanCorrected }) { return true }
+            let fingerprint = CloudClassificationCurrency.input(title: item.title, summary: item.summary,
+                text: item.text, creatorID: item.creatorID, creatorName: creatorNames[key])
+            return matches.contains { $0.inputFingerprint == fingerprint }
+        }
     }
 
     func save(_ failures: [String: FailedCloudClassification]) throws {
