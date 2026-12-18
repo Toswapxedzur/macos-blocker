@@ -18,6 +18,8 @@ public struct ChatGPTProviderFailure: Error, LocalizedError, Sendable, Equatable
     /// Set only at the Responses transport boundary. Never infer this from
     /// a persisted diagnostic, a generic access error, or a stream event.
     public internal(set) var deniedBeforeInference = false
+    /// Transport evidence for this attempt only. Never store generated text.
+    public internal(set) var receivedOutput = false
 
     static let maximumBodyBytes = 16 * 1024
     static let maximumIdentifierBytes = 128

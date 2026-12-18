@@ -226,7 +226,10 @@ public struct ChatGPTPlanStream: Sendable {
         if let failure { throw failure }
         if let providerFailure { throw providerFailure }
         // Unterminated frames cannot establish successful completion.
-        guard completed, line.isEmpty, eventLines.isEmpty else { throw ChatGPTPlanError.incompleteStream }
+        guard completed, line.isEmpty, eventLines.isEmpty else {
+            if completed || !text.isEmpty { throw ChatGPTPlanError.invalidResponse }
+            throw ChatGPTPlanError.incompleteStream
+        }
         return text
     }
 
@@ -270,7 +273,8 @@ public struct ChatGPTPlanStream: Sendable {
             let failure = ChatGPTProviderFailure(statusCode: 200, code: code)
             guard failure.code != nil else { throw ChatGPTPlanError.failedResponse }
             throw failure
-        case "response.incomplete": throw ChatGPTPlanError.incompleteStream
+        // An explicit truncation is evidence of generation, unlike an empty EOF.
+        case "response.incomplete": throw ChatGPTPlanError.invalidResponse
         default: break
         }
     }

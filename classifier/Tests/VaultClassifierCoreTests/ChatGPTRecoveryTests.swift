@@ -99,6 +99,90 @@ final class ChatGPTRecoveryTests: XCTestCase {
         throw FixtureError.waitExpired
     }
 
+    func testLostTransportOnlyRetriesIfNoOutputAndKeepsCompleteReply() async throws {
+        let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed()
+        let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+        let client = try ChatGPTAccountClient(directory: root, http: .init { request, consume in
+            switch calls.record(request) {
+            case 1: return // empty EOF
+            case 2: break // connection lost before any output
+            case 3: try consume(Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"part\"}\n\n".utf8))
+            case 4: try consume(Data("data: {\"type\":\"response.incomplete\"}\n\n".utf8))
+            default: try consume(stream)
+            }
+            throw URLError(.networkConnectionLost)
+        }, now: { clock.now() })
+        let classifier = await engine(client)
+        for eligible in [true, true, false, false] {
+            do { _ = try await classifier.classify(request()); XCTFail("Unexpected success") }
+            catch {
+                let failure = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+                XCTAssertTrue(failure.dispatched)
+                XCTAssertEqual(failure.missingAnswer, eligible)
+            }
+        }
+        let result = try await classifier.classify(request())
+        XCTAssertEqual(result.tags.map(\.name), ["Games"])
+        let status = await client.status()
+        XCTAssertEqual(status.requestsToday, 5)
+        XCTAssertEqual(calls.modelCount, 5)
+    }
+
+    func testProviderLimitAfterOutputPreservesCooldownWithoutReplayingCard() async throws {
+        let clock = RecoveryClock()
+        let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+        let client = try ChatGPTAccountClient(directory: root, http: .init { _, consume in
+            try consume(Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"part\"}\n\n".utf8))
+            try consume(Data("data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\"}}}\n\n".utf8))
+        }, now: { clock.now() })
+        let classifier = await engine(client)
+        do { _ = try await classifier.classify(request()); XCTFail("Unexpected success") }
+        catch {
+            let failure = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+            XCTAssertTrue(failure.dispatched)
+            XCTAssertFalse(failure.missingAnswer)
+            XCTAssertEqual((failure.underlying as? ChatGPTProviderFailure)?.kind, .rateLimited)
+        }
+        let status = await client.status()
+        XCTAssertNotNil(status.recoveryAt)
+        XCTAssertEqual(status.requestsToday, 1)
+    }
+
+    func testTemporaryProviderWaitSurvivesRestartAndExpiresWithoutRepair() async throws {
+        for status in [429, 503, 200] {
+            let code = status == 200 ? "subscription_sharing_usage_limit_exceeded" : nil
+            let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed()
+            let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+            let until = clock.now().addingTimeInterval(180)
+            func client() throws -> ChatGPTAccountClient {
+                try ChatGPTAccountClient(directory: root, http: .init { request, consume in
+                    if calls.record(request) == 1 { throw ChatGPTProviderFailure(statusCode: status, code: code, retryAfter: until) }
+                    try consume(stream)
+                }, now: { clock.now() })
+            }
+            let first = try await engine(client())
+            do { _ = try await first.classify(request()); XCTFail("Expected temporary failure") }
+            catch { XCTAssertTrue(try XCTUnwrap(error as? ChatGPTClassificationFailure).missingAnswer) }
+            let next = try client()
+            let classifier = await engine(next)
+            clock.advance(179)
+            do { _ = try await classifier.classify(request()); XCTFail("Bypassed provider wait") }
+            catch {
+                let failure = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+                XCTAssertFalse(failure.dispatched)
+                XCTAssertEqual(failure.retryAt, until)
+                let reason = try XCTUnwrap(failure.underlying as? ChatGPTProviderFailure)
+                XCTAssertEqual(reason.statusCode, status)
+                if status == 200 { XCTAssertEqual(reason.kind, .usageLimit) }
+            }
+            XCTAssertEqual(calls.modelCount, 1)
+            clock.advance(1)
+            let result = try await classifier.classify(request())
+            XCTAssertEqual(result.tags.map(\.name), ["Games"])
+            XCTAssertEqual(calls.modelCount, 2)
+        }
+    }
+
     func testAdmissionDenialRestoresDailySlotButRequiresRepairAcrossRepeatedAttempts() async throws {
         let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed()
         let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }

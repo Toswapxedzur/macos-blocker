@@ -52,6 +52,88 @@ final class RecoveryFixtureHub: SharedHubConnection {
 /// No account, network, model, GUI, or production state is touched.
 @MainActor
 final class ClassificationRecoveryTests: XCTestCase {
+    func testBuild39InterruptedReservationsResumeOnlyOnObservation() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        let items = [item, unseen] + (0..<38).map { i in
+            NativeVideoTagsBatchItem(entryID: String(format: "youtube:video:v%010d",i), creatorID: item.creatorID, title: "Games")
+        }
+        for row in items {
+            let k = VaultClassifierViewModel.inFlightKey("youtube", row.entryID)
+            model.failedCloudClassifications[k] = .init(platform: "youtube", item: row,
+                code: .serviceUnavailable, retryWhenSeen: false, retryWithoutDispatch: false)
+        }
+        XCTAssertTrue(model.persistFailedClassifications())
+        await model.shutdown()
+        let (next, _) = try makeModel(engine)
+        next.runPendingClassificationRecovery(now: .distantFuture)
+        XCTAssertTrue(next.pendingCloudClassifications.isEmpty)
+        XCTAssertTrue(next.inFlightVideoClassifications.isEmpty)
+        for _ in 0..<5 { XCTAssertTrue(try pull(next).pending) }
+        XCTAssertEqual(next.pendingCloudClassifications.count, 1)
+        try await awaitDrain(next) { next.runPendingClassificationRecovery(now: .distantFuture) }
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(next.coordinator?.flushPendingPublication())
+        next.refreshStoragePublicationStatus()
+        XCTAssertNil(next.failedCloudClassifications[key])
+        XCTAssertEqual(next.failedCloudClassifications.count, 39)
+    }
+
+    func testLegacyRetryStillResumesOnOrdinaryLookupAfterExplicitRepair() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        model.failedCloudClassifications[key] = .init(platform: "youtube", item: item,
+            code: .serviceUnavailable, retryWhenSeen: false, retryWithoutDispatch: false)
+        await model.resumeChatGPTClassificationsForVisibleEntries()
+        await model.shutdown()
+        let (next, _) = try makeModel(engine)
+        XCTAssertTrue(next.failedCloudClassifications[key]?.retryWhenSeen == true)
+        XCTAssertTrue(try pull(next).pending)
+        XCTAssertEqual(next.pendingCloudClassifications.count, 1)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testChatGPTCooldownCannotTriggerAnAPIKeyRequestAfterProviderSwitch() async throws {
+        let engine = RecoveryFixtureEngine(failure: neverDispatched())
+        let (model, _) = try makeModel(engine)
+        try await awaitDrain(model) { _ = try pull(model) }
+        XCTAssertEqual(model.pendingCloudClassifications.count, 1)
+        await model.resumeChatGPTClassificationsForVisibleEntries()
+        XCTAssertTrue(model.failedCloudClassifications[key]?.retryWhenSeen == true)
+        try configureAPIModelPicker(model)
+        try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "api:fixture-api:gpt-6-luna", reasoningEffort: .low)
+        model.runPendingClassificationRecovery(now: .distantFuture)
+        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .connectionIssue)
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertTrue(model.inFlightVideoClassifications.isEmpty)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testMissingAnswerSurvivesQueuedQuitWithoutDuplicatingCalls() async throws {
+        let engine = RecoveryFixtureEngine(failure: ChatGPTClassificationFailure(
+            underlying: URLError(.networkConnectionLost), dispatched: true))
+        let (model, _) = try makeModel(engine)
+        try await awaitDrain(model) { _ = try pull(model) }
+        XCTAssertEqual(model.failedCloudClassifications[key]?.retryWithoutDispatch, false)
+        XCTAssertEqual(model.pendingCloudClassifications.count, 1)
+        model.runPendingClassificationRecovery(now: .distantFuture)
+        XCTAssertTrue(model.inFlightVideoClassifications.contains(key))
+        await model.shutdown()
+        await engine.setFailure(nil)
+        let (next, _) = try makeModel(engine)
+        let before = await engine.calls
+        XCTAssertEqual(before, 1)
+        XCTAssertTrue(next.pendingCloudClassifications.isEmpty)
+        XCTAssertTrue(try pull(next).pending)
+        try await awaitDrain(next) { next.runPendingClassificationRecovery(now: .distantFuture) }
+        XCTAssertFalse(try pull(next).pending)
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 2)
+    }
+
     private var directory: URL!
     private var models: [VaultClassifierViewModel] = []
     private let item = NativeVideoTagsBatchItem(entryID: "youtube:video:recover0001",
@@ -240,15 +322,15 @@ final class ClassificationRecoveryTests: XCTestCase {
         XCTAssertTrue(model.failedCloudClassifications[key]?.retryWhenSeen == true, "A supported effort change is a meaningful repair for reasoningUnavailable too.")
     }
 
-    func testModelSelectionRetryDoesNotAutomaticallyLoopAfterAmbiguousFailure() async throws {
+    func testModelSelectionRetrySchedulesLostAnswerWithoutDuplicateDispatch() async throws {
         let engine = RecoveryFixtureEngine(failure: ChatGPTClassificationFailure(underlying: URLError(.timedOut), dispatched: true))
         let (model, _) = try makeModel(engine)
         try configureModelPicker(model)
         try storeMissingModelFailures(model)
         try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .low)
         try await awaitDrain(model) { XCTAssertTrue(try pull(model, newAppearance: true).pending) }
-        XCTAssertEqual(try pull(model, newAppearance: true).failureCode, .connectionIssue)
-        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        XCTAssertTrue(try pull(model, newAppearance: true).pending)
+        XCTAssertEqual(model.pendingCloudClassifications.count, 1)
         let calls = await engine.calls
         XCTAssertEqual(calls, 1)
     }
@@ -497,11 +579,10 @@ final class ClassificationRecoveryTests: XCTestCase {
             (CloudClassificationError.invalidOutput, true),
             (ChatGPTPlanError.invalidResponse, false),
             (ChatGPTPlanError.responseTooLarge, false),
-            (ChatGPTPlanError.incompleteStream, false),
-            (URLError(.timedOut), false),
-            (URLError(.networkConnectionLost), false),
-            (ChatGPTPlanError.transientResponse, false),
-            (ChatGPTProviderFailure(statusCode: 429), false)
+            (ChatGPTPlanError.failedResponse, false),
+            (ChatGPTProviderFailure(statusCode: 403), false),
+            (ChatGPTProviderFailure(statusCode: 400), false),
+            (ChatGPTProviderFailure(statusCode: 401), false)
         ]
         let engine = RecoveryFixtureEngine()
         let (model, _) = try makeModel(engine)
@@ -512,6 +593,34 @@ final class ClassificationRecoveryTests: XCTestCase {
             XCTAssertFalse(model.failedCloudClassifications[key]?.retryWithoutDispatch ?? true)
             XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
         }
+    }
+
+    func testDispatchedFailuresBackOffWithoutAttemptCapAndRespectProviderWait() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        let errors: [any Error] = [ChatGPTPlanError.incompleteStream, URLError(.timedOut),
+            URLError(.networkConnectionLost), ChatGPTPlanError.transientResponse,
+            ChatGPTProviderFailure(statusCode: 408), ChatGPTProviderFailure(statusCode: 503)]
+        for (index, error) in errors.enumerated() {
+            await engine.setFailure(ChatGPTClassificationFailure(underlying: error, dispatched: true))
+            try await awaitDrain(model) {
+                if index == 0 { _ = try pull(model) }
+                else { model.runPendingClassificationRecovery(now: .distantFuture) }
+            }
+            let deadline = try XCTUnwrap(model.pendingCloudClassifications[key]?.nextAttemptAt)
+            XCTAssertEqual(deadline.timeIntervalSinceNow, [1.0, 2, 5, 10, 30, 30][index], accuracy: 0.75)
+            for _ in 0..<5 { XCTAssertTrue(try pull(model, newAppearance: true).pending) }
+            XCTAssertEqual(model.pendingCloudClassifications[key]?.nextAttemptAt, deadline)
+            let calls = await engine.calls
+            XCTAssertEqual(calls, index + 1)
+        }
+        let until = Date().addingTimeInterval(180)
+        await engine.setFailure(ChatGPTClassificationFailure(
+            underlying: ChatGPTProviderFailure(statusCode: 429, retryAfter: until), dispatched: true))
+        try await awaitDrain(model) { model.runPendingClassificationRecovery(now: .distantFuture) }
+        XCTAssertEqual(model.pendingCloudClassifications[key]?.nextAttemptAt, until)
+        model.runPendingClassificationRecovery(now: until.addingTimeInterval(-1))
+        XCTAssertTrue(model.inFlightVideoClassifications.isEmpty)
     }
 
     func testDirectRecoveryErrorWithoutDispatchProofIsNotAutomaticallyRetried() async throws {
@@ -704,7 +813,7 @@ final class ClassificationRecoveryTests: XCTestCase {
         let engine = RecoveryFixtureEngine(failure: malformed())
         let (model, _) = try makeModel(engine)
         _ = await model.resolveClassificationChunk(platformID: "youtube", [item])
-        XCTAssertTrue(model.reserveClassificationRetry(key: key, item: item))
+        XCTAssertTrue(model.reserveClassificationRetries([key: item]))
         _ = try model.coordinator?.submitCorrection(classifierTypeID: "recovery-type", platformID: "youtube",
             entryID: item.entryID, correctTagIDs: ["games"])
         let response = try pull(model)
@@ -858,7 +967,7 @@ final class ClassificationRecoveryTests: XCTestCase {
         let next = try XCTUnwrap(model.failedCloudClassifications[key]?.retryModelRepair)
         XCTAssertNotEqual(first, next)
         XCTAssertEqual(next.modelVersion, model.coordinator?.snapshot().workspaceCatalog.classifierTypes[0].cloudModelVersion)
-        XCTAssertTrue(model.reserveClassificationRetry(key: key, item: item))
+        XCTAssertTrue(model.reserveClassificationRetries([key: item]))
         try model.saveClassificationProvider(typeID: "recovery-type", providerModel: "chatgpt:gpt-6-luna", reasoningEffort: .high)
         XCTAssertFalse(model.failedCloudClassifications[key]?.retryWhenSeen ?? true)
         XCTAssertFalse(model.failedCloudClassifications[key]?.retryWithoutDispatch ?? true)

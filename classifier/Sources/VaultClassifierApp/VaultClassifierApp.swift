@@ -22,9 +22,10 @@ struct FailedCloudClassification: Codable {
     /// Explicit Retry or a completed malformed answer permits one attempt on
     /// a later appearance. Missing flags from older files remain conservative.
     var retryWhenSeen: Bool? = nil
-    /// Only a request proven not to have reached the model may wait for
-    /// automatic recovery. Loading this flag never activates saved work.
+    /// Proof that the last attempt did not reach the model.
     var retryWithoutDispatch: Bool? = nil
+    /// Independent of dispatch accounting. Nil identifies pre-40 records.
+    var retryMissingAnswer: Bool? = nil
     /// A pre-inference rejection or a local hold for that rejection needs
     /// explicit repair. It is never eligible for timer-driven replay.
     var deniedBeforeInference: Bool? = nil

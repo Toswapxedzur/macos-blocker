@@ -71,7 +71,24 @@ extension VaultClassifierViewModel {
 
     /// A request from the browser is the only way a saved failure becomes active
     /// again. No startup, connection or model refresh enumerates the durable queue.
-    func observeUndispatchedFailure(platformID: String, item: NativeVideoTagsBatchItem) {
+    func canRetryAutomatically(_ failure: FailedCloudClassification) -> Bool {
+        guard failure.deniedBeforeInference != true, failure.retryModelRepair == nil,
+              usesOnlyChatGPT(platform: failure.platform) else { return false }
+        // Old reservations only saved the presentation code. Never extend this
+        // inference to generic invalid output, unknown providers or API keys.
+        let legacy = failure.retryWithoutDispatch == false
+            && (failure.code == .serviceUnavailable || failure.code == .connectionIssue)
+        return failure.retryWithoutDispatch == true || (failure.retryMissingAnswer ?? legacy)
+    }
+
+    func usesOnlyChatGPT(platform: String) -> Bool {
+        guard let coordinator else { return false }
+        let types = LocalClassifierCoordinator.orderedTypes(for: platform,
+            in: coordinator.snapshot().workspaceCatalog).filter { !$0.isPaused }
+        return !types.isEmpty && types.allSatisfy { $0.classificationProvider == .chatGPT }
+    }
+
+    func observeRetryableFailure(platformID: String, item: NativeVideoTagsBatchItem) {
         let key = Self.inFlightKey(platformID, item.entryID)
         reconcilePendingClassifications()
         if var pending = pendingCloudClassifications[key] {
@@ -81,7 +98,7 @@ extension VaultClassifierViewModel {
         }
         guard let context = classificationRecoveryContext(platformID: platformID) else { return }
         pendingCloudClassifications[key] = .init(platform: platformID, item: item, context: context,
-            failures: 1, nextAttemptAt: Date().addingTimeInterval(ChatGPTRecoveryPending.delay(attempt: 1)))
+            failures: 1, nextAttemptAt: Date().addingTimeInterval(1))
         schedulePendingClassificationRecovery()
     }
 
@@ -106,10 +123,13 @@ extension VaultClassifierViewModel {
         failedCloudClassifications[key] = .init(platform: platformID, item: item,
             code: Self.taggingFailureCode(error), retryWhenSeen: malformed,
             retryWithoutDispatch: undispatched, deniedBeforeInference: denied ? true : nil)
-        if undispatched {
+        failedCloudClassifications[key]?.retryMissingAnswer = failedAttempt?.missingAnswer == true
+        if let failure = failedCloudClassifications[key], canRetryAutomatically(failure) {
             let failures = min((pendingCloudClassifications[key]?.failures ?? 0) + 1, 5)
-            let backoff = Date().addingTimeInterval(ChatGPTRecoveryPending.delay(attempt: failures))
-            let providerRetry = failedAttempt?.retryAt
+            let delay = undispatched ? ChatGPTRecoveryPending.delay(attempt: failures)
+                : [1.0, 2, 5, 10, 30][failures - 1]
+            let backoff = Date().addingTimeInterval(delay)
+            let providerRetry = failedAttempt?.retryAt ?? (failedAttempt?.underlying as? ChatGPTProviderFailure)?.retryAfter
             let nextAttempt = providerRetry.map { max(backoff, $0) } ?? backoff
             pendingCloudClassifications[key] = .init(platform: platformID, item: item,
                 context: context, failures: failures, nextAttemptAt: nextAttempt)
@@ -136,19 +156,28 @@ extension VaultClassifierViewModel {
         }
     }
 
-    /// A retry consumes the previous proof before any work enters the engine
-    /// queue. A crash or cancellation after this reservation must not turn an
-    /// ambiguous dispatched attempt back into an automatic retry after restart.
-    func reserveClassificationRetry(key: String, item: NativeVideoTagsBatchItem) -> Bool {
-        guard let previous = failedCloudClassifications[key], classificationFailureStore != nil else { return false }
-        var reserved = previous
-        reserved.item = item
-        reserved.retryWithoutDispatch = false
-        reserved.retryWhenSeen = false
-        reserved.deniedBeforeInference = nil
-        failedCloudClassifications[key] = reserved
+    /// Consume one-shot permissions and zero-dispatch proof before admission.
+    /// Missing-answer eligibility survives until a result or terminal failure.
+    func reserveClassificationRetries(_ items: [String: NativeVideoTagsBatchItem]) -> Bool {
+        guard !items.isEmpty, classificationFailureStore != nil else { return false }
+        // Commit all reservations for a single timer tick together. Avoid
+        // serializing thousands of unrelated saved failures once per card.
+        var changes: [String: FailedCloudClassification] = [:]
+        for (key, item) in items {
+            guard var reserved = failedCloudClassifications[key] else { return false }
+            reserved.item = item
+            if reserved.retryMissingAnswer == nil {
+                reserved.retryMissingAnswer = reserved.code == .connectionIssue || reserved.code == .serviceUnavailable
+            }
+            reserved.retryWithoutDispatch = false
+            reserved.retryWhenSeen = false
+            reserved.deniedBeforeInference = nil
+            changes[key] = reserved
+        }
+        let previous = failedCloudClassifications
+        failedCloudClassifications.merge(changes) { _, new in new }
         guard persistFailedClassifications() else {
-            failedCloudClassifications[key] = previous
+            failedCloudClassifications = previous
             return false
         }
         return true
@@ -264,8 +293,9 @@ extension VaultClassifierViewModel {
             !inFlightVideoClassifications.contains(key) && pending.nextAttemptAt.map { $0 <= now } == true
         }.map(\.key).sorted()
         var ready: [String: [NativeVideoTagsBatchItem]] = [:]
+        var reservations: [String: NativeVideoTagsBatchItem] = [:]
         for key in due {
-            guard var pending = pendingCloudClassifications[key], canRecoverClassification(pending) else { continue }
+            guard let pending = pendingCloudClassifications[key], canRecoverClassification(pending) else { continue }
             let item = pending.item
             if let cached = coordinator?.cachedVideoTags(platformID: pending.platform, entryID: item.entryID,
                 input: .init(title: item.title, summary: item.summary, text: item.text,
@@ -276,11 +306,17 @@ extension VaultClassifierViewModel {
                 broadcastResolvedVideoTags(platformID: pending.platform, entryID: item.entryID, projection: cached)
                 continue
             }
-            guard failedCloudClassifications[key]?.retryWithoutDispatch == true else {
+            guard let failure = failedCloudClassifications[key],
+                  canRetryAutomatically(failure) else {
                 pendingCloudClassifications.removeValue(forKey: key)
                 continue
             }
-            guard reserveClassificationRetry(key: key, item: item) else {
+            reservations[key] = item
+        }
+        let admitted = reserveClassificationRetries(reservations)
+        for key in due {
+            guard let item = reservations[key], var pending = pendingCloudClassifications[key] else { continue }
+            guard admitted else {
                 pending.failures = min(pending.failures + 1, 5)
                 pending.nextAttemptAt = Date().addingTimeInterval(ChatGPTRecoveryPending.delay(attempt: pending.failures))
                 pendingCloudClassifications[key] = pending

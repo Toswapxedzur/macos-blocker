@@ -40,6 +40,15 @@ public struct ChatGPTClassificationFailure: Error, LocalizedError, @unchecked Se
         self.retryAt = retryAt ?? (underlying as? ChatGPTRecoveryPending)?.retryAt
     }
     public var errorDescription: String? { underlying.localizedDescription }
+
+    /// Only classification requests use this policy. Dispatch still counts
+    /// against the daily budget even when no answer arrives.
+    public var missingAnswer: Bool {
+        if let provider = underlying as? ChatGPTProviderFailure {
+            return !provider.receivedOutput && [.serviceUnavailable, .rateLimited, .usageLimit].contains(provider.kind)
+        }
+        return TaggingRetry.isTransient(underlying) || (underlying as? ChatGPTPlanError) == .incompleteStream
+    }
     /// A cancelled admission can retain zero-dispatch proof without becoming a
     /// tagging error. Callers must settle it as cancellation, not record failure.
     public var isCancellation: Bool { underlying is CancellationError }
@@ -60,6 +69,14 @@ private struct ChatGPTAccountUsage: Codable {
     struct AdmissionHold: Codable {
         var needsRepair: Bool
         var until: Date?
+        var waitStatus: Int? = nil
+        var waitCode: String? = nil
+
+        var reason: ChatGPTProviderFailure {
+            var value = ChatGPTProviderFailure(statusCode: waitStatus ?? 403, code: waitCode, retryAfter: until)
+            value.deniedBeforeInference = waitStatus == nil
+            return value
+        }
     }
     var schemaVersion: Int
     var day: String
@@ -188,6 +205,10 @@ private final class ChatGPTAccountStore: @unchecked Sendable {
                 guard holds.count <= 1024, holds.allSatisfy({ id, hold in
                     id.utf8.count == 43 && ChatGPTOAuth.decodeBase64URL(id)?.count == 32
                         && hold.until?.timeIntervalSinceReferenceDate.isFinite != false
+                        && ((hold.waitStatus == nil && hold.waitCode == nil)
+                            || (!hold.needsRepair && hold.waitStatus != nil
+                                && hold.reason.code == hold.waitCode
+                                && [.serviceUnavailable, .usageLimit, .rateLimited].contains(hold.reason.kind)))
                         && (hold.needsRepair || hold.until != nil)
                 }), value.schemaVersion == 1, (0...1_000_000).contains(value.requests),
                       let day = formatter.date(from: value.day), formatter.string(from: day) == value.day else {
@@ -277,8 +298,7 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         usage = savedUsage; welcomeAccounts = welcome.accounts
         if let id = savedCredential?.accountID, let hold = savedUsage.admissionHolds?[id],
            hold.needsRepair || (hold.until ?? .distantPast) > now() {
-            var refusal = ChatGPTProviderFailure(statusCode: 403, retryAfter: hold.until)
-            refusal.deniedBeforeInference = true
+            let refusal = hold.reason
             if hold.needsRepair { heldFailure = refusal }
             if let until = hold.until, until > now() {
                 cooldownUntil = until
@@ -423,8 +443,7 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
     private func repairAdmission() throws {
         guard let id = credential?.accountID, let hold = usage.admissionHolds?[id] else { return }
         var updated = usage
-        var refusal = ChatGPTProviderFailure(statusCode: 403, retryAfter: hold.until)
-        refusal.deniedBeforeInference = true
+        let refusal = hold.reason
         if let until = hold.until, until > now() {
             if until > (cooldownUntil ?? .distantPast) {
                 cooldownUntil = until
@@ -496,10 +515,11 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
                 cooldownFailure = provider
             }
             recoveryConcurrency = 1; recoverySuccesses = 0; recoveryEpoch = UUID()
-        } else if denied || provider?.kind == .rateLimited || provider?.kind == .usageLimit || plan == .usageUnavailable
+        } else if denied || (provider?.kind == .serviceUnavailable && provider?.retryAfter != nil) || provider?.kind == .rateLimited || provider?.kind == .usageLimit || plan == .usageUnavailable
                     || (beforeDispatch && (TaggingRetry.isTransient(error) || provider?.kind == .serviceUnavailable || plan == .invalidResponse)) {
             recoveryAttempt = min(recoveryAttempt + 1, 5)
-            let delay = beforeDispatch ? ChatGPTRecoveryPending.delay(attempt: recoveryAttempt) : 60
+            let delay = beforeDispatch ? ChatGPTRecoveryPending.delay(attempt: recoveryAttempt)
+                : (provider?.kind == .serviceUnavailable ? 1 : 60)
             // A denied renewal has spent no model request. After a denied
             // inference only other eligible work can try the account again.
             let start = now()
@@ -517,10 +537,20 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         // wait across restart regardless of which response arrived first.
         var persistenceIssue: String?
         if provider?.deniedBeforeInference != true, let id = credential?.accountID,
-           let hold = usage.admissionHolds?[id], let until = cooldownUntil,
-           until > (hold.until ?? .distantPast), !canShortenDenialWait {
+           let until = cooldownUntil, !canShortenDenialWait,
+           until > (usage.admissionHolds?[id]?.until ?? .distantPast),
+           usage.admissionHolds?[id] != nil || provider?.retryAfter != nil
+               || provider?.kind == .rateLimited || provider?.kind == .usageLimit {
             var updated = usage
-            updated.admissionHolds?[id]?.until = until
+            if updated.admissionHolds == nil { updated.admissionHolds = [:] }
+            var hold = updated.admissionHolds?[id] ?? .init(needsRepair: false)
+            hold.until = until
+            if !hold.needsRepair, let reason = cooldownFailure as? ChatGPTProviderFailure,
+               [.serviceUnavailable, .rateLimited, .usageLimit].contains(reason.kind) {
+                hold.waitStatus = reason.statusCode
+                hold.waitCode = reason.code
+            }
+            updated.admissionHolds?[id] = hold
             do { try saveUsage(updated) }
             catch { persistenceIssue = error.localizedDescription }
         }

@@ -77,19 +77,20 @@ extension VaultClassifierViewModel {
                     && $0.cloudModelVersion == repair.modelVersion
             }) == true else { return failure }
         }
-        if failure.retryWithoutDispatch == true {
+        if canRetryAutomatically(failure) {
             // Keep recovery scheduled even when the browser can explain the wait.
             var observed = item
             observed.newAppearance = nil
-            observeUndispatchedFailure(platformID: platformID, item: observed)
+            observeRetryableFailure(platformID: platformID, item: observed)
             return failure.showsRecoveryReason ? failure : nil
         }
         // Explicit repair arms a known admission rejection for the next
         // browser lookup, including a still-mounted card in public 4.0.1.
         // Unknown outcomes continue to require a genuine new appearance.
         let repairedDenial = failure.code == .accessDenied && failure.deniedBeforeInference == true
-        guard failure.retryWhenSeen == true, item.newAppearance == true || repairedDenial else { return failure }
-        return reserveClassificationRetry(key: key, item: item) ? nil : failure
+        guard failure.retryWhenSeen == true, item.newAppearance == true || repairedDenial,
+              failure.retryModelRepair != nil || usesOnlyChatGPT(platform: platformID) else { return failure }
+        return reserveClassificationRetries([key: item]) ? nil : failure
     }
 
     static func taggingFailureCode(_ error: Error) -> NativeVideoTagsFailureCode {

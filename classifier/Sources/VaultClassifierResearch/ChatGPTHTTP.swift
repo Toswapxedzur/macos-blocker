@@ -25,10 +25,15 @@ public struct ChatGPTHTTPClient: Sendable {
         } catch var failure as ChatGPTProviderFailure {
             // A direct 403 before SSE rejects admission. A partial stream,
             // a 402, and a lost response carry no such proof.
+            failure.receivedOutput = stream.hasOutput
             failure.deniedBeforeInference = failure.statusCode == 403 && failure.kind == .accessDenied
                 && plan.method == "POST" && plan.url.absoluteString == ChatGPTPlanProtocol.resource + "/responses"
                 && !stream.receivedBytes
             throw failure
+        } catch where TaggingRetry.isTransient(error) && stream.hasOutput {
+            // A socket error after a complete answer must not discard it.
+            // Partial output also proves the provider already generated tokens.
+            return try stream.finish()
         }
         return try stream.finish()
     }
@@ -64,6 +69,7 @@ private final class LockedStream: @unchecked Sendable {
     private let lock = NSLock(); private var parser = ChatGPTPlanStream()
     private let maximumTextBytes: Int
     private var started = false
+    var hasOutput: Bool { lock.withLock { parser.completed || !parser.text.isEmpty } }
     var receivedBytes: Bool { lock.withLock { started } }
     init(maximumTextBytes: Int) { self.maximumTextBytes = maximumTextBytes }
     func append(_ bytes: Data) throws {
