@@ -71,13 +71,13 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func writeSyntheticCredential(at root: URL) throws {
+    private func writeSyntheticCredential(at root: URL, expired: Bool = false) throws {
         try VaultPrivateFile.createDirectory(at: root)
         let credential: [String: Any] = ["schemaVersion": 1, "clientID": "oaiapp_reservation_fixture",
             "subject": "reservation-subject", "email": "reservation@example.invalid",
             "accessToken": "fixture-access", "refreshToken": "fixture-refresh", "idToken": "fixture-id",
             "scopes": [ChatGPTPlanProtocol.requiredPlanScope],
-            "expiresAt": Date().addingTimeInterval(3_600).timeIntervalSinceReferenceDate]
+            "expiresAt": Date().addingTimeInterval(expired ? -10 : 3_600).timeIntervalSinceReferenceDate]
         var data = try JSONSerialization.data(withJSONObject: credential)
         #if os(Windows)
         data = try VaultPrivateFile.protectedData(data)
@@ -93,10 +93,10 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
     }
 
     private func makeClient(at root: URL, gate: ReservationResponseGate, limited: Bool,
-                            malformedFirst: Bool = false) throws -> ChatGPTAccountClient {
+                            malformedFirst: Bool = false, renewal: ReservationResponseGate? = nil) throws -> ChatGPTAccountClient {
         let accountRoot = root.appendingPathComponent("account")
         if !FileManager.default.fileExists(atPath: accountRoot.appendingPathComponent("account.json").path) {
-            try writeSyntheticCredential(at: accountRoot)
+            try writeSyntheticCredential(at: accountRoot, expired: renewal != nil)
         }
         if limited {
             let formatter = ISO8601DateFormatter()
@@ -113,6 +113,11 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
         let malformed = try completed("not valid classification JSON")
         let client = try ChatGPTAccountClient(directory: accountRoot, dailyRequestLimit: limited ? 1 : nil,
             maximumConcurrentClassifications: 1, http: .init { request, consume in
+                if let renewal, request.url == ChatGPTPlanProtocol.tokenEndpoint {
+                    if await renewal.begin() == 1 { throw ChatGPTProviderFailure(statusCode: 403) }
+                    try consume(Data(#"{"access_token":"renewed","refresh_token":"rotated","token_type":"bearer","expires_in":3600}"#.utf8))
+                    return
+                }
                 XCTAssertEqual(request.url?.host, "api.openai.com")
                 let ordinal = await gate.begin()
                 if malformedFirst && ordinal == 1 { try consume(malformed); return }
@@ -124,10 +129,11 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
     }
 
     private func makeModel(gate: ReservationResponseGate, limited: Bool = true,
-                           malformedFirst: Bool = false, location: URL? = nil) async throws
+                           malformedFirst: Bool = false, location: URL? = nil,
+                           renewal: ReservationResponseGate? = nil) async throws
         -> (VaultClassifierViewModel, ChatGPTAccountClient, ReservationEngineEntries) {
         let root = location ?? directory!
-        let client = try makeClient(at: root, gate: gate, limited: limited, malformedFirst: malformedFirst)
+        let client = try makeClient(at: root, gate: gate, limited: limited, malformedFirst: malformedFirst, renewal: renewal)
         let model = try VaultClassifierViewModel(headlessVaultDirectory: root)
         models.append(model)
         let status = await client.status()
@@ -193,6 +199,39 @@ final class ClassificationRecoveryReservationTests: XCTestCase {
         XCTAssertEqual(saved.code, code, file: file, line: line)
         XCTAssertEqual(saved.retryWithoutDispatch, false, file: file, line: line)
         XCTAssertEqual(saved.retryWhenSeen, false, file: file, line: line)
+    }
+
+    func testDeniedRenewalRecoversVisibleCardOnTimerWithoutManualActions() async throws {
+        let gate = ReservationResponseGate(), renewal = ReservationResponseGate()
+        let (model, client, _) = try await makeModel(gate: gate, limited: false, renewal: renewal)
+        let hub = RecoveryFixtureHub()
+        model.sharedHubClient = hub
+        XCTAssertTrue(try pull(model, newAppearance: true).pending)
+        try await eventually { model.pendingCloudClassifications[self.key]?.nextAttemptAt != nil
+            && !model.inFlightVideoClassifications.contains(self.key) }
+        XCTAssertEqual(hub.items.last?.failureCode, .accessDenied)
+        let held = await client.status()
+        XCTAssertFalse(held.needsRetry)
+        XCTAssertNotNil(held.recoveryAt)
+        XCTAssertEqual(held.requestsToday, 0)
+        XCTAssertEqual(try pull(model).failureCode, .accessDenied)
+        // No Retry, model refresh, clock override, second appearance or forced wake.
+        try await eventually { await gate.started == 1 }
+        let attempts = await renewal.started
+        XCTAssertEqual(attempts, 2)
+        XCTAssertTrue(hub.items.last?.pending == true)
+        try assertConservativeReservation(model, code: .accessDenied)
+        await gate.releaseAll()
+        try await eventually { hub.items.last?.tags.map(\.id) == ["games"] }
+        // The saved reservation retires only once the new tags are durable.
+        XCTAssertNil(model.coordinator?.flushPendingPublication())
+        model.refreshStoragePublicationStatus()
+        XCTAssertNil(model.failedCloudClassifications[key])
+        XCTAssertTrue(model.pendingCloudClassifications.isEmpty)
+        let final = await client.status()
+        XCTAssertEqual(final.requestsToday, 1)
+        XCTAssertNil(final.recoveryAt)
+        XCTAssertNil(final.issue)
     }
 
     func testDailyLimitStaysVisibleUntilAutomaticRetryStarts() async throws {

@@ -221,6 +221,7 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
     private var heldFailure: (any Error)?
     private var cooldownUntil: Date?
     private var cooldownFailure: (any Error)?
+    private var canShortenDenialWait = false
     private var recoveryAttempt = 0
     private var recoveryConcurrency: Int?
     private var recoverySuccesses = 0
@@ -384,8 +385,12 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
     }
 
     public func retryFailedRequests() {
-        // Explicit Retry releases a permission hold, but cannot bypass a server cooldown.
+        // A local access-denial delay can end on explicit Retry. Never shorten
+        // Retry-After, quota waits or an overlapping non-denial cooldown.
         heldFailure = nil
+        if canShortenDenialWait {
+            cooldownUntil = nil; cooldownFailure = nil; canShortenDenialWait = false
+        }
         if cooldownUntil == nil || cooldownUntil! <= now() { issue = nil }
         onChange()
     }
@@ -397,7 +402,7 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         welcomeAccounts = next; onChange()
     }
     private func resetRecovery() {
-        heldFailure = nil; cooldownUntil = nil; cooldownFailure = nil
+        heldFailure = nil; cooldownUntil = nil; cooldownFailure = nil; canShortenDenialWait = false
         recoveryAttempt = 0; recoveryConcurrency = nil; recoverySuccesses = 0; recoveryEpoch = UUID()
     }
     private func checkRecovery() throws {
@@ -408,7 +413,6 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
     }
     private func recordFailure(_ error: any Error, beforeDispatch: Bool) {
         guard !(error is CancellationError) else { return }
-        issue = error.localizedDescription
         if let provider = error as? ChatGPTProviderFailure {
             lastProviderFailure = provider
             lastProviderFailureAt = now()
@@ -419,19 +423,30 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
         }
         let provider = error as? ChatGPTProviderFailure
         let plan = error as? ChatGPTPlanError
-        if provider?.kind == .signInRequired || provider?.kind == .accessDenied
-            || (error as? CloudClassificationError) == .signInRequired
-            || plan == .invalidAuthorization || plan == .accountUnavailable {
+        let denied = provider?.kind == .accessDenied || plan == .accountUnavailable
+        if provider?.kind == .signInRequired || (error as? CloudClassificationError) == .signInRequired
+            || plan == .invalidAuthorization {
             heldFailure = error
-        } else if provider?.kind == .rateLimited || provider?.kind == .usageLimit || plan == .usageUnavailable
+        } else if denied || provider?.kind == .rateLimited || provider?.kind == .usageLimit || plan == .usageUnavailable
                     || (beforeDispatch && (TaggingRetry.isTransient(error) || provider?.kind == .serviceUnavailable || plan == .invalidResponse)) {
             recoveryAttempt = min(recoveryAttempt + 1, 5)
             let delay = beforeDispatch ? ChatGPTRecoveryPending.delay(attempt: recoveryAttempt) : 60
-            let until = max(now().addingTimeInterval(delay), provider?.retryAfter ?? .distantPast)
-            cooldownUntil = max(cooldownUntil ?? .distantPast, until)
-            cooldownFailure = error
+            // A denied renewal has spent no model request. After a denied
+            // inference only other eligible work can try the account again.
+            let start = now()
+            let until = max(start.addingTimeInterval(delay), provider?.retryAfter ?? .distantPast)
+            let previous = cooldownUntil ?? .distantPast
+            canShortenDenialWait = denied && provider?.retryAfter == nil
+                && (previous <= start || canShortenDenialWait)
+            if until >= previous {
+                cooldownUntil = until
+                cooldownFailure = error
+            }
             recoveryConcurrency = 1; recoverySuccesses = 0; recoveryEpoch = UUID()
         }
+        // A slower sibling can fail after sign-in became necessary. The last
+        // diagnostic may change, but show the action that still blocks admission.
+        issue = (heldFailure ?? error).localizedDescription
         onChange()
     }
     public func setDailyRequestLimit(_ value: Int?) { dailyRequestLimit = value }
@@ -565,7 +580,7 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
             activeRequests[id] = nil
             guard pending == generation, !isShuttingDown else { throw CancellationError() }
             if holdFailures && dispatchEpoch == recoveryEpoch {
-                cooldownUntil = nil; cooldownFailure = nil; recoveryAttempt = 0
+                cooldownUntil = nil; cooldownFailure = nil; canShortenDenialWait = false; recoveryAttempt = 0
                 if let limit = recoveryConcurrency {
                     recoverySuccesses += 1
                     if recoverySuccesses >= 4 {

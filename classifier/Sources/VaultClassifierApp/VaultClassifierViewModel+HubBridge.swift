@@ -82,7 +82,7 @@ extension VaultClassifierViewModel {
             var observed = item
             observed.newAppearance = nil
             observeUndispatchedFailure(platformID: platformID, item: observed)
-            return failure.code == .limitReached ? failure : nil
+            return failure.showsRecoveryReason ? failure : nil
         }
         guard item.newAppearance == true, failure.retryWhenSeen == true else { return failure }
         return reserveClassificationRetry(key: key, item: item) ? nil : failure
@@ -211,8 +211,8 @@ extension VaultClassifierViewModel {
                         broadcastResolvedVideoTags(platformID: platformID, entryID: item.entryID, projection: projection)
                     } else if pendingCloudClassifications[key] != nil {
                         if let latest { pendingCloudClassifications[key]?.item = latest }
-                        if failedCloudClassifications[key]?.code == .limitReached {
-                            broadcastFailedVideoTags(platformID: platformID, entryID: item.entryID, code: .limitReached)
+                        if let failure = failedCloudClassifications[key], failure.showsRecoveryReason {
+                            broadcastFailedVideoTags(platformID: platformID, entryID: item.entryID, code: failure.code)
                         } else {
                             broadcastRetryingVideoTags(platformID: platformID, entryIDs: [item.entryID])
                         }

@@ -164,7 +164,7 @@ final class ChatGPTClassificationTests: XCTestCase {
         #endif
     }
 
-    func testAccessFailureHoldsRequestsUntilExplicitRetryAndNeverRunsLocal() async throws {
+    func testExplicitRetryCanReleaseLocalAccessCooldownAndNeverRunsLocal() async throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
         try credentialFixture(root)
         let calls = CloudCalls()

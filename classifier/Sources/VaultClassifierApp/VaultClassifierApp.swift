@@ -17,6 +17,8 @@ struct FailedCloudClassification: Codable {
     var platform: String
     var item: NativeVideoTagsBatchItem
     var code: NativeVideoTagsFailureCode
+    /// Preserve an actionable waiting label until the next admission.
+    var showsRecoveryReason: Bool { code == .limitReached || code == .accessDenied }
     /// Explicit Retry or a completed malformed answer permits one attempt on
     /// a later appearance. Missing flags from older files remain conservative.
     var retryWhenSeen: Bool? = nil

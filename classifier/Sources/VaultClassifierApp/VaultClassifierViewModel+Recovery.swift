@@ -292,12 +292,12 @@ extension VaultClassifierViewModel {
         for platform in ready.keys.sorted() {
             let items = ready[platform] ?? []
             queueVideoClassification(platformID: platform, items: items)
-            // A capped card stops polling after the limit notice. Push the
+            // Cards stop polling after a failure notice. Push the
             // transition back to Tagging only after admission to the queue.
             let resumed = items.compactMap { item -> String? in
                 let key = Self.inFlightKey(platform, item.entryID)
                 guard inFlightVideoClassifications.contains(key),
-                      failedCloudClassifications[key]?.code == .limitReached else { return nil }
+                      failedCloudClassifications[key]?.showsRecoveryReason == true else { return nil }
                 return item.entryID
             }
             if !resumed.isEmpty { broadcastRetryingVideoTags(platformID: platform, entryIDs: resumed) }

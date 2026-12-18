@@ -187,12 +187,56 @@ final class ChatGPTRecoveryTests: XCTestCase {
     }
 
     func testPredispatchRenewalBackoffIsSharedUnboundedAndLaterRecovers() async throws {
+        try await checkRenewalBackoff(statusCode: 503)
+    }
+
+    func testDispatchedDenialDelaysOnlyFutureWorkAndHonorsRetryAfter() async throws {
+        let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed()
+        let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+        let until = clock.now().addingTimeInterval(90)
+        let denial = ChatGPTProviderFailure(statusCode: 403, retryAfter: until)
+        let client = try ChatGPTAccountClient(directory: root, http: .init { request, consume in
+            if calls.record(request) == 1 { throw denial }
+            try consume(stream)
+        }, now: { clock.now() })
+        let classifier = await engine(client)
+        do { _ = try await classifier.classify(request("First")); XCTFail("Expected denial") }
+        catch {
+            let failure = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+            XCTAssertTrue(failure.dispatched)
+            XCTAssertNil(failure.retryAt)
+        }
+        let waiting = await client.status()
+        XCTAssertEqual(waiting.recoveryAt, until)
+        XCTAssertFalse(waiting.needsRetry)
+        await client.retryFailedRequests()
+        clock.advance(89)
+        do { _ = try await classifier.classify(request("Second")); XCTFail("Server wait still active") }
+        catch {
+            let failure = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+            XCTAssertFalse(failure.dispatched)
+            XCTAssertEqual(failure.retryAt, until)
+        }
+        XCTAssertEqual(calls.modelCount, 1)
+        clock.advance(1)
+        let result = try await classifier.classify(request("Second"))
+        XCTAssertEqual(result.tags.map(\.name), ["Games"])
+        XCTAssertEqual(calls.modelCount, 2)
+        await client.shutdown()
+    }
+
+    func testDeniedRenewalSharesBackoffWithoutFreezingTheAccount() async throws {
+        try await checkRenewalBackoff(statusCode: 402)
+        try await checkRenewalBackoff(statusCode: 403)
+    }
+
+    private func checkRenewalBackoff(statusCode: Int) async throws {
         let clock = RecoveryClock(), calls = RecoveryCalls(), stream = try completed(), token = renewedCredential
         let root = try directory(clock: clock, expired: true); defer { try? FileManager.default.removeItem(at: root) }
         let client = try ChatGPTAccountClient(directory: root, http: .init { request, consume in
             let count = calls.record(request)
             if request.url?.host == "auth.openai.com" {
-                if count <= 6 { throw ChatGPTProviderFailure(statusCode: 503) }
+                if count <= 6 { throw ChatGPTProviderFailure(statusCode: statusCode) }
                 try consume(token)
             } else { try consume(stream) }
         }, now: { clock.now() })
@@ -214,11 +258,12 @@ final class ChatGPTRecoveryTests: XCTestCase {
             for result in failures {
                 let failure = try XCTUnwrap(result)
                 XCTAssertFalse(failure.dispatched); XCTAssertEqual(failure.retryAt, expected)
-                XCTAssertEqual((failure.underlying as? ChatGPTProviderFailure)?.statusCode, 503)
+                XCTAssertEqual((failure.underlying as? ChatGPTProviderFailure)?.statusCode, statusCode)
             }
             XCTAssertEqual(calls.renewalCount, index + 1, "Parallel waiting videos must not stampede token renewal")
             XCTAssertEqual(calls.modelCount, 0)
             let status = await client.status()
+            XCTAssertFalse(status.needsRetry)
             XCTAssertEqual(status.requestsToday, 0); XCTAssertEqual(status.recoveryAt, expected)
             clock.advance(delay)
         }
@@ -228,6 +273,49 @@ final class ChatGPTRecoveryTests: XCTestCase {
         let recovered = await client.status()
         XCTAssertNil(recovered.recoveryAt); XCTAssertFalse(recovered.needsRetry)
         await client.shutdown()
+    }
+
+    func testOverlappingDenialCannotShortenRateLimitOrMaskSignIn() async throws {
+        for first in [401, 429, 403] {
+            let clock = RecoveryClock(), calls = RecoveryCalls(), gate = RecoveryResponseGate()
+            let root = try directory(clock: clock); defer { try? FileManager.default.removeItem(at: root) }
+            let until = clock.now().addingTimeInterval(120)
+            let client = try ChatGPTAccountClient(directory: root, http: .init { request, _ in
+                let late = calls.record(request) == 1
+                if late { await gate.begin(); try await gate.wait() }
+                let code = late ? (first == 403 ? 429 : 403) : first
+                throw ChatGPTProviderFailure(statusCode: code, retryAfter: code == 429 ? until : nil)
+            }, now: { clock.now() })
+            let classifier = await engine(client), slow = request("late response")
+            let late = Task { try await classifier.classify(slow) }
+            do {
+                try await eventually { await gate.started == 1 }
+                do { _ = try await classifier.classify(request()); XCTFail("Expected refusal") }
+                catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.dispatched, true) }
+                await gate.releaseAll()
+                do { _ = try await late.value; XCTFail("Expected late refusal") }
+                catch { XCTAssertEqual((error as? ChatGPTClassificationFailure)?.dispatched, true) }
+                if first == 401 {
+                    let status = await client.status()
+                    XCTAssertTrue(status.needsRetry)
+                    XCTAssertEqual(status.issue, ChatGPTProviderFailure(statusCode: 401).localizedDescription)
+                } else {
+                    await client.retryFailedRequests()
+                    clock.advance(119)
+                    do { _ = try await classifier.classify(request("new card")); XCTFail("Must honor Retry-After") }
+                    catch {
+                        let failure = try XCTUnwrap(error as? ChatGPTClassificationFailure)
+                        XCTAssertFalse(failure.dispatched)
+                        XCTAssertEqual(failure.retryAt, until)
+                        XCTAssertEqual((failure.underlying as? ChatGPTProviderFailure)?.statusCode, 429)
+                    }
+                }
+                XCTAssertEqual(calls.modelCount, 2)
+            } catch {
+                await gate.releaseAll(); late.cancel(); await client.shutdown(); throw error
+            }
+            await client.shutdown()
+        }
     }
 
     func testLateSuccessCannotEraseAParallelRateLimitCooldown() async throws {
