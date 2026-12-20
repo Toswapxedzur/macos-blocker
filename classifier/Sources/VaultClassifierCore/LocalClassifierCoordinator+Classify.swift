@@ -4,13 +4,42 @@ import Foundation
 // Split out of LocalStore.swift (CLASSIFIER-INDEPENDENCE §7, Phase 5):
 // same type, same behaviour.
 extension LocalClassifierCoordinator {
-    private static func youtubeKind(
-        platformID: String, entryID: String, supplied: String?, catalog: WorkspaceCatalog
-    ) -> String {
+    private static func permitsKind(
+        _ type: ClassifierTypeAsset, platformID: String, entryID: String, supplied: String?, catalog: WorkspaceCatalog
+    ) -> Bool {
+        guard platformID == "youtube" else { return true }
         let stored = collectedEntry(platformID: platformID, entryID: entryID, catalog: catalog)?.entryType
-        if let stored, ClassifierTypeAsset.youtubeEntryTypes.contains(stored) { return stored }
-        if let supplied, ClassifierTypeAsset.youtubeEntryTypes.contains(supplied) { return supplied }
-        return "video"
+        // Collection and the observed card may disagree during navigation.
+        // A disabled kind on either side wins. Legacy clients may omit it.
+        let kinds = [stored, supplied].compactMap { $0 }.filter { ClassifierTypeAsset.youtubeEntryTypes.contains($0) }
+        if entryID.hasPrefix("youtube:post:") { return type.enabledYouTubeEntryTypes.contains("post") }
+        return (kinds.isEmpty ? ["video"] : kinds).allSatisfy(type.enabledYouTubeEntryTypes.contains)
+    }
+
+    private func checkDispatch(type: ClassifierTypeAsset, platformID: String, profile: APIKeyProviderProfile?,
+                               entries: [(id: String, kind: String?)]) throws {
+        try shutdownSignal.checkCancellation()
+        try lock.withLock {
+            let catalog = state.workspaceCatalog
+            guard state.settings.classificationEnabled,
+                  catalog.bindings.contains(where: { $0.id == platformID && $0.collectionEnabled }),
+                  let current = catalog.classifierTypes.first(where: { $0.id == type.id }),
+                  !current.isPaused, current.applicablePlatformIDs.contains(platformID),
+                  type.treeID == current.treeID, type.treeRevision == current.treeRevision,
+                  type.classificationProvider == current.classificationProvider,
+                  type.apiKey == current.apiKey, type.chatGPT == current.chatGPT,
+                  type.tagging == current.tagging,
+                  type.enabledYouTubeEntryTypes == current.enabledYouTubeEntryTypes else { throw CancellationError() }
+            if type.classificationProvider == .apiKey,
+               profile != catalog.providerProfiles.first(where: { $0.id == type.apiKey.profileID }) {
+                throw CancellationError()
+            }
+            for entry in entries {
+                guard Self.permitsKind(current, platformID: platformID, entryID: entry.id, supplied: entry.kind, catalog: catalog),
+                      catalog.videoClassification(classifierTypeID: type.id, platformID: platformID,
+                                                  entryID: entry.id)?.source != .humanCorrected else { throw CancellationError() }
+            }
+        }
     }
 
     /// Controls new model work only. Existing classifications remain readable.
@@ -19,8 +48,7 @@ extension LocalClassifierCoordinator {
             guard platformID == "youtube" else { return true }
             let catalog = state.workspaceCatalog
             guard let type = Self.orderedTypes(for: platformID, in: catalog).first else { return false }
-            return type.enabledYouTubeEntryTypes.contains(Self.youtubeKind(
-                platformID: platformID, entryID: entryID, supplied: entryType, catalog: catalog))
+            return Self.permitsKind(type, platformID: platformID, entryID: entryID, supplied: entryType, catalog: catalog)
         }
     }
 
@@ -37,7 +65,8 @@ extension LocalClassifierCoordinator {
         }
     }
 
-    public func cachedVideoTags(platformID: String, entryID: String, input: VideoClassificationPipeline.Input? = nil) -> VideoTagsProjection? {
+    public func cachedVideoTags(platformID: String, entryID: String, input: VideoClassificationPipeline.Input? = nil,
+                                minimumImageCount: Int = 0) -> VideoTagsProjection? {
         lock.lock()
         defer { lock.unlock() }
         let catalog = state.workspaceCatalog
@@ -62,12 +91,16 @@ extension LocalClassifierCoordinator {
             // Compare cloud rows with the actual request evidence when supplied.
             let entry = Self.collectedEntry(platformID: platformID, entryID: entryID, catalog: catalog)
             let observed = input ?? entry.map {
-                VideoClassificationPipeline.Input(title: $0.title, summary: $0.summary, text: $0.text, entryID: $0.entryID, creatorID: $0.creatorID)
+                VideoClassificationPipeline.Input(title: $0.title, summary: $0.summary, text: $0.text,
+                    entryID: $0.entryID, creatorID: $0.creatorID, entryType: $0.entryType)
             }
             if classification.source != .humanCorrected {
-                guard let observed, observed.entryID == entryID,
-                      classification.inputFingerprint == CloudClassificationCurrency.input(title: observed.title,
-                        summary: observed.summary, text: observed.text, creatorID: observed.creatorID, creatorName: entry?.creatorName) else { return nil }
+                guard let observed, observed.entryID == entryID else { return nil }
+                let item = observed.prepared(for: type, platformID: platformID)
+                let fingerprint = CloudClassificationCurrency.input(title: item.title, summary: item.summary,
+                    text: item.text, creatorID: item.creatorID, creatorName: entry?.creatorName)
+                guard CloudClassificationCurrency.matches(classification.inputFingerprint,
+                    textFingerprint: fingerprint, imageCount: max(minimumImageCount, item.imageJPEGs.count)) else { return nil }
             }
         }
         guard sawClassification else { return nil }
@@ -137,26 +170,15 @@ extension LocalClassifierCoordinator {
             let settings = type.tagging
             var pending: [VideoClassificationPipeline.Input] = []
             for item in items {
-                if platformID == "youtube" && !type.enabledYouTubeEntryTypes.contains(Self.youtubeKind(
-                    platformID: platformID, entryID: item.entryID, supplied: item.entryType, catalog: catalog)) {
+                guard Self.permitsKind(type, platformID: platformID, entryID: item.entryID,
+                                       supplied: item.entryType, catalog: catalog) else { continue }
+                if item.requiresImage && (item.imageJPEGs.isEmpty || !settings.permitsImages(entryType: item.entryType)) {
                     continue
                 }
-                // A correction is authoritative for this taxonomy revision. Live
-                // requests and research-triggered refreshes must not overwrite it
-                // with a later model decision.
-                if let corrected = catalog.videoClassification(
-                    classifierTypeID: type.id,
-                    platformID: platformID,
-                    entryID: item.entryID
-                ), corrected.source == .humanCorrected,
-                   corrected.treeID == tree.id,
-                   corrected.treeRevision == tree.revision {
-                    classifications.append(corrected)
-                } else {
-                    pending.append(.init(
-                        title: item.title, summary: item.summary, text: item.text,
-                        entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType))
-                }
+                // Never resave a snapshot of a correction over a newer edit.
+                if catalog.videoClassification(classifierTypeID: type.id, platformID: platformID,
+                                               entryID: item.entryID)?.source == .humanCorrected { continue }
+                pending.append(item)
             }
             guard !pending.isEmpty else { continue }
 
@@ -173,14 +195,20 @@ extension LocalClassifierCoordinator {
                 minimumConfidence: settings.minimumConfidence, promptVersion: "p7")
             let trimmedRules = settings.houseRules.trimmingCharacters(in: .whitespacesAndNewlines)
             let typeHouseRules = trimmedRules.isEmpty ? nil : trimmedRules
-            let results = try await pipeline.classifyBatch(
-                pending,
-                platformID: platformID,
-                classifierType: type,
-                tree: tree,
-                catalog: catalog,
-                houseRules: typeHouseRules
-            )
+            let entries = pending.map { (id: $0.entryID, kind: $0.entryType) }
+            let profile = catalog.providerProfiles.first { $0.id == type.apiKey.profileID }
+            let results = try await ClassificationDispatchGuard.$check.withValue({ [self] in
+                try checkDispatch(type: type, platformID: platformID, profile: profile, entries: entries)
+            }) {
+                try await pipeline.classifyBatch(
+                    pending,
+                    platformID: platformID,
+                    classifierType: type,
+                    tree: tree,
+                    catalog: catalog,
+                    houseRules: typeHouseRules
+                )
+            }
             try shutdownSignal.checkCancellation()
             classifications.append(contentsOf: results)
         }
@@ -203,7 +231,9 @@ extension LocalClassifierCoordinator {
                    let current = next.workspaceCatalog.classifierTypes.first(where: { $0.id == classification.classifierTypeID }),
                    (original.classificationProvider != current.classificationProvider
                     || original.chatGPT != current.chatGPT || original.apiKey != current.apiKey || original.tagging != current.tagging
-                    || original.treeRevision != current.treeRevision) { throw CancellationError() }
+                    || original.treeID != current.treeID || original.treeRevision != current.treeRevision
+                    || original.enabledYouTubeEntryTypes != current.enabledYouTubeEntryTypes
+                    || !current.applicablePlatformIDs.contains(platformID)) { throw CancellationError() }
                 if next.workspaceCatalog.videoClassification(classifierTypeID: classification.classifierTypeID, platformID: classification.platformID, entryID: classification.entryID)?.source == .humanCorrected,
                    classification.source != .humanCorrected { continue }
                 next.workspaceCatalog.upsertVideoClassification(classification)

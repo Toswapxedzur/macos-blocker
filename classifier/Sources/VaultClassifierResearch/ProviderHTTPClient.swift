@@ -19,22 +19,33 @@ public protocol ProviderHTTPClient: Sendable {
 public struct URLSessionProviderHTTPClient: ProviderHTTPClient {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-    private let transport: Transport
+    private let transport: Transport?
 
-    public init(
-        transport: @escaping Transport = { request in
+    public init(transport: Transport? = nil) {
+        self.transport = transport
+    }
+
+    final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    private func execute(_ request: URLRequest, rejectRedirects: Bool) async throws -> (Data, URLResponse) {
+        if let transport { return try await transport(request) }
+        if request.timeoutInterval.isInfinite || rejectRedirects {
+            let configuration = URLSessionConfiguration.ephemeral
             if request.timeoutInterval.isInfinite {
-                let configuration = URLSessionConfiguration.ephemeral
                 configuration.timeoutIntervalForRequest = .infinity
                 configuration.timeoutIntervalForResource = .infinity
-                let session = URLSession(configuration: configuration)
-                defer { session.invalidateAndCancel() }
-                return try await session.data(for: request)
             }
-            return try await URLSession.shared.data(for: request)
+            let session = URLSession(configuration: configuration, delegate: rejectRedirects ? NoRedirects() : nil, delegateQueue: nil)
+            defer { session.invalidateAndCancel() }
+            return try await session.data(for: request)
         }
-    ) {
-        self.transport = transport
+        return try await URLSession.shared.data(for: request)
     }
 
     public func send(
@@ -50,7 +61,7 @@ public struct URLSessionProviderHTTPClient: ProviderHTTPClient {
         plan.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         try apply(credential: credential, to: &request, plan: plan)
 
-        let (data, response) = try await transport(request)
+        let (data, response) = try await execute(request, rejectRedirects: plan.rejectRedirects)
         guard let http = response as? HTTPURLResponse else {
             throw ProviderTestProtocolError.invalidResponse
         }

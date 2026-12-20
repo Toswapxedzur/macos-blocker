@@ -10,6 +10,33 @@ final class TaggingSettingsTests: XCTestCase {
         }
     }
 
+    func testOlderGroupsNeverShareImagesAndKeepTheirRules() throws {
+        let old = Data(#"{"minimumConfidence":3,"houseRules":"Skip spoilers"}"#.utf8)
+        let settings = try JSONDecoder().decode(TaggingSettings.self, from: old)
+        XCTAssertEqual(settings, TaggingSettings(minimumConfidence: 3, houseRules: "Skip spoilers"))
+        XCTAssertFalse(settings.videoThumbnails)
+        XCTAssertFalse(settings.postImages)
+        XCTAssertFalse(settings.otherImages)
+        XCTAssertEqual(settings.postWordLimit, 100)
+    }
+
+    func testImageChoicesAndWordLimitsRoundTripIndependently() throws {
+        for mask in 0...7 {
+            for limit in [1, 100, 1_000] {
+                let settings = TaggingSettings(videoThumbnails: mask & 1 != 0, postImages: mask & 2 != 0,
+                                               otherImages: mask & 4 != 0, postWordLimit: limit)
+                XCTAssertEqual(try JSONDecoder().decode(TaggingSettings.self, from: JSONEncoder().encode(settings)), settings)
+            }
+        }
+    }
+
+    func testMalformedSavedSharingSettingsAreRejected() {
+        for json in [#"{"postWordLimit":0}"#, #"{"postWordLimit":1001}"#, #"{"postWordLimit":false}"#,
+                     #"{"videoThumbnails":1}"#, #"{"postImages":"true"}"#, #"{"otherImages":[]}"#] {
+            XCTAssertThrowsError(try JSONDecoder().decode(TaggingSettings.self, from: Data(json.utf8)))
+        }
+    }
+
     func testRetiredTagControlsResetToFourWithoutLosingInstructions() throws {
         for oldPosition in 1...5 {
             let json = "{\"strictness\":\(oldPosition),\"minimumTagsOverride\":1,\"maximumTagsOverride\":2,\"houseRules\":\"Keep my vocabulary\"}"

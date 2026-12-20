@@ -197,19 +197,46 @@ public struct TagBounds: Codable, Equatable, Sendable {
 public struct TaggingSettings: Codable, Equatable, Sendable {
     public var minimumConfidence: Int
     public var houseRules: String
+    public var videoThumbnails: Bool
+    public var postImages: Bool
+    public var otherImages: Bool
+    public var postWordLimit: Int
     public static let defaultMinimumConfidence = 4
     public static let maximumHouseRulesLength = 4_000
+    public static let defaultPostWordLimit = 100
+    public static let postWordLimitRange = 1...1_000
 
-    public init(minimumConfidence: Int = Self.defaultMinimumConfidence, houseRules: String = "") {
+    public init(
+        minimumConfidence: Int = Self.defaultMinimumConfidence, houseRules: String = "",
+        videoThumbnails: Bool = false, postImages: Bool = false, otherImages: Bool = false,
+        postWordLimit: Int = Self.defaultPostWordLimit
+    ) {
         self.minimumConfidence = (1...5).contains(minimumConfidence) ? minimumConfidence : Self.defaultMinimumConfidence
         self.houseRules = String(houseRules.prefix(Self.maximumHouseRulesLength))
+        self.videoThumbnails = videoThumbnails
+        self.postImages = postImages
+        self.otherImages = otherImages
+        self.postWordLimit = Self.postWordLimitRange.contains(postWordLimit) ? postWordLimit : Self.defaultPostWordLimit
     }
 
-    private enum CodingKeys: String, CodingKey { case minimumConfidence, houseRules }
+    private enum CodingKeys: String, CodingKey {
+        case minimumConfidence, houseRules, videoThumbnails, postImages, otherImages, postWordLimit
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(minimumConfidence: (try? c.decodeIfPresent(Int.self, forKey: .minimumConfidence)) ?? Self.defaultMinimumConfidence,
-                  houseRules: (try? c.decodeIfPresent(String.self, forKey: .houseRules)) ?? "")
+        let limit = try c.decodeIfPresent(Int.self, forKey: .postWordLimit) ?? Self.defaultPostWordLimit
+        guard Self.postWordLimitRange.contains(limit) else {
+            throw DecodingError.dataCorruptedError(forKey: .postWordLimit, in: c, debugDescription: "Invalid post word limit")
+        }
+        self.init(
+            minimumConfidence: (try? c.decodeIfPresent(Int.self, forKey: .minimumConfidence)) ?? Self.defaultMinimumConfidence,
+            houseRules: (try? c.decodeIfPresent(String.self, forKey: .houseRules)) ?? "",
+            videoThumbnails: try c.decodeIfPresent(Bool.self, forKey: .videoThumbnails) ?? false,
+            postImages: try c.decodeIfPresent(Bool.self, forKey: .postImages) ?? false,
+            otherImages: try c.decodeIfPresent(Bool.self, forKey: .otherImages) ?? false,
+            postWordLimit: limit
+        )
     }
 }
 

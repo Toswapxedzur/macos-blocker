@@ -60,7 +60,7 @@ extension VaultClassifierViewModel {
         } catch { issue = error.localizedDescription }
     }
 
-    /// Persists a group's evidence threshold and tagging instructions.
+    /// Persists this group's tagging instructions, evidence threshold and content choices.
     func saveClassifierTypeTagging(typeID: String, settings: TaggingSettings) {
         do {
             guard var catalog = localState?.workspaceCatalog,
@@ -80,26 +80,50 @@ extension VaultClassifierViewModel {
         }
     }
 
-    /// Every tag uses the same required evidence grade; blank instructions add no rules.
+    /// UI and MCP may update individual choices. Never reset omitted fields or
+    /// interpret numeric 1, strings, or a truthy value as consent to send images.
     static func parseClassifierTypeTaggingWebInput(
-        _ data: [String: Any]
+        _ data: [String: Any], current: TaggingSettings = .init()
     ) throws -> ClassifierTypeTaggingWebInput {
         guard let typeID = data["typeID"] as? String, !typeID.isEmpty, typeID.count <= 256 else {
             throw WebBridgeInputError.missingValue("typeID")
         }
-        let rawConfidence = data["minimumConfidence"]
-        let confidence: Int?
-        if let number = rawConfidence as? NSNumber, !Self.isJSONBoolean(number),
-           (1...5).contains(number.doubleValue), number.doubleValue.rounded() == number.doubleValue {
-            confidence = number.intValue
-        } else if let value = rawConfidence as? String { confidence = Int(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        else { confidence = nil }
-        guard let confidence, (1...5).contains(confidence) else { throw WebBridgeInputError.invalidChoice("minimumConfidence") }
-        let houseRules = data["houseRules"] as? String ?? ""
+        guard data["minimumConfidence"] != nil || data["houseRules"] != nil || data["postWordLimit"] != nil
+                || data["videoThumbnails"] != nil || data["postImages"] != nil || data["otherImages"] != nil else {
+            throw WebBridgeInputError.missingValue("minimumConfidence")
+        }
+
+        func integer(key: String, range: ClosedRange<Int>, existing: Int) throws -> Int {
+            guard let raw = data[key] else { return existing }
+            if let number = raw as? NSNumber, !Self.isJSONBoolean(number),
+               number.doubleValue == Double(number.intValue), range.contains(number.intValue) {
+                return number.intValue
+            }
+            if let raw = raw as? String, let value = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+               range.contains(value) { return value }
+            throw WebBridgeInputError.invalidChoice(key)
+        }
+        func imageChoice(key: String, existing: Bool) throws -> Bool {
+            guard let raw = data[key] else { return existing }
+            guard let value = raw as? NSNumber, Self.isJSONBoolean(value) else {
+                throw WebBridgeInputError.invalidChoice(key)
+            }
+            return value.boolValue
+        }
+        guard let houseRules = (data["houseRules"] ?? current.houseRules) as? String else {
+            throw WebBridgeInputError.invalidChoice("houseRules")
+        }
         guard houseRules.count <= TaggingSettings.maximumHouseRulesLength else {
             throw WebBridgeInputError.exceedsLimit("houseRules", TaggingSettings.maximumHouseRulesLength)
         }
-        return .init(typeID: typeID, settings: .init(minimumConfidence: confidence, houseRules: houseRules))
+        return try .init(typeID: typeID, settings: .init(
+            minimumConfidence: integer(key: "minimumConfidence", range: 1...5, existing: current.minimumConfidence),
+            houseRules: houseRules,
+            videoThumbnails: imageChoice(key: "videoThumbnails", existing: current.videoThumbnails),
+            postImages: imageChoice(key: "postImages", existing: current.postImages),
+            otherImages: imageChoice(key: "otherImages", existing: current.otherImages),
+            postWordLimit: integer(key: "postWordLimit", range: TaggingSettings.postWordLimitRange, existing: current.postWordLimit)
+        ))
     }
 
     /// Foundation preserves JSON's boolean/number distinction on every host.

@@ -702,15 +702,19 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
            let until = hold.until, until <= now() {
             nextUsage.admissionHolds?[configuration.accountID] = nil
         }
+        try ClassificationDispatchGuard.checkCancellation()
         nextUsage.requests += 1
         try saveUsage(nextUsage)
         let id = UUID(), dispatchEpoch = recoveryEpoch, grant = lastInteractiveSignIn
-        onDispatch?()
         let work = Task { try await http.inference(request, token: token, maximumTextBytes: maximumTextBytes, withoutDeadline: true) }
         activeRequests[id] = work
+        var attempted = true
+        defer {
+            activeRequests[id] = nil
+            if attempted { onDispatch?() }
+        }
         do {
             let output = try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
-            activeRequests[id] = nil
             guard pending == generation, !isShuttingDown else { throw CancellationError() }
             if holdFailures && dispatchEpoch == recoveryEpoch {
                 cooldownUntil = nil; cooldownFailure = nil; canShortenDenialWait = false; recoveryAttempt = 0
@@ -724,8 +728,14 @@ public actor ChatGPTAccountClient: CloudClassificationEngineResolving {
                 if heldFailure == nil { issue = nil }
             }
             return (output.0, output.2)
+        } catch is ChatGPTHTTPClient.RevokedBeforeSend {
+            // Consent changed after the reservation but before the sender
+            // ran. This cancellation has proof of zero provider dispatches.
+            attempted = false
+            do { try releaseRejectedRequest(day: nextUsage.day, holdFor: nil) }
+            catch { issue = error.localizedDescription }
+            throw CancellationError()
         } catch {
-            activeRequests[id] = nil
             let rejected = (error as? ChatGPTProviderFailure)?.deniedBeforeInference == true
             let current = pending == generation && !isShuttingDown && (!rejected || grant == lastInteractiveSignIn)
             if current && holdFailures { recordFailure(error, beforeDispatch: false) }

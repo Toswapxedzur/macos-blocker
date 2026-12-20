@@ -59,6 +59,8 @@ extension VaultClassifierViewModel {
                     "datasetID": classifierType.datasetID,
                     "datasetRevision": classifierType.datasetRevision,
                     "applicablePlatformIDs": classifierType.applicablePlatformIDs,
+                    "enabledYouTubeEntryTypes": classifierType.enabledYouTubeEntryTypes,
+                    "supportsImages": ClassificationImageSupport.supports(classifierType, providerProfiles: catalog.providerProfiles),
                     "isPaused": classifierType.isPaused,
                     "classificationProvider": classifierType.classificationProvider.rawValue,
                     "apiKey": ["profileID": classifierType.apiKey.profileID, "model": classifierType.apiKey.model, "reasoningEffort": classifierType.apiKey.reasoningEffort.rawValue],
@@ -66,6 +68,10 @@ extension VaultClassifierViewModel {
                     "tagging": [
                         "houseRules": classifierType.tagging.houseRules,
                         "minimumConfidence": classifierType.tagging.minimumConfidence,
+                        "videoThumbnails": classifierType.tagging.videoThumbnails,
+                        "postImages": classifierType.tagging.postImages,
+                        "otherImages": classifierType.tagging.otherImages,
+                        "postWordLimit": classifierType.tagging.postWordLimit,
                     ] as [String: Any],
                 ] as [String: Any]
             }
@@ -367,7 +373,11 @@ extension VaultClassifierViewModel {
                 let enabled = choices.filter { $0.1 }.map { $0.0 }
                 saveYouTubeEntryTypes(typeID: typeID, enabledKinds: enabled)
             case "saveClassifierTypeTagging":
-                let input = try Self.parseClassifierTypeTaggingWebInput(data)
+                let typeID = try webString(data, key: "typeID", limit: 256)
+                guard let group = localState?.workspaceCatalog.classifierTypes.first(where: { $0.id == typeID }) else {
+                    throw WebBridgeInputError.invalidChoice("Classifier group")
+                }
+                let input = try Self.parseClassifierTypeTaggingWebInput(data, current: group.tagging)
                 saveClassifierTypeTagging(typeID: input.typeID, settings: input.settings)
             case "refreshBackupOwnerCode": refreshBackupOwnerCodeStatus()
             case "setBackupOwnerCode":

@@ -98,6 +98,10 @@ public actor APIKeyClassificationClient: CloudClassificationEngineResolving {
         let task = Task<String, Error> {
             var attempt = 1
             while true {
+                // Recheck after admission and every retry delay, before counting
+                // an attempt or handing a prepared body to the transport.
+                try ClassificationDispatchGuard.checkCancellation()
+                self.recordAttempt()
                 do {
                     let result = try await http.send(plan: request.plan, body: request.body, credential: credential, timeout: .infinity)
                     try Task.checkCancellation()
@@ -114,13 +118,11 @@ public actor APIKeyClassificationClient: CloudClassificationEngineResolving {
                 } catch {
                     guard attempt < policy.maximumAttempts, TaggingRetry.isTransient(error) else { throw error }
                     try await TaggingRetry.wait(policy)
-                    try Task.checkCancellation()
-                    self.recordAttempt()
                     attempt += 1
                 }
             }
         }
-        recordAttempt(); active[id] = task
+        active[id] = task
         defer { active.removeValue(forKey: id) }
         do {
             let text = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
@@ -167,33 +169,41 @@ struct APIKeyClassificationEngine: BatchClassificationEngine {
     static func prepare(_ batch: [LLMClassificationRequest], configuration: APIKeyClassificationSettings, profile: APIKeyProviderProfile) throws -> ProviderTestPreparedRequest {
         guard APIKeyClassificationClient.supports(profile.type) else { throw ProviderTestProtocolError.unsupportedProvider }
         try ClassificationModelPolicy.validate(provider: profile.type, model: configuration.model, effort: configuration.reasoningEffort)
-        let template = try ChatGPTClassificationEngine.prepare(batch, configuration: .init(model: configuration.model, reasoningEffort: configuration.reasoningEffort))
-        var body = try JSONSerialization.jsonObject(with: template.body!) as! [String: Any]
+        let template = try ChatGPTClassificationEngine.makeTemplate(batch,
+            configuration: .init(model: configuration.model, reasoningEffort: configuration.reasoningEffort), provider: profile.type)
+        var body = template.body
         let instructions = body["instructions"] as! String
         let schema = ((body["text"] as! [String: Any])["format"] as! [String: Any])["schema"]!
         if profile.type == .gemini {
-            let input = body["input"] as! [[String: Any]]
-            let text = ((input.first?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? (input.first?["content"] as? String) ?? ""
-            guard !text.isEmpty else { throw CloudClassificationError.invalidOutput }
+            let contents: [[String: Any]]
+            if template.hasImages {
+                guard let messages = body["contents"] as? [[String: Any]] else { throw CloudClassificationError.invalidOutput }
+                contents = messages
+            } else {
+                guard let input = body["input"] as? [[String: String]], let text = input.first?["content"], !text.isEmpty else {
+                    throw CloudClassificationError.invalidOutput
+                }
+                contents = [["role": "user", "parts": [["text": text]]]]
+            }
             // Medium/High thinking spends part of the response budget before
             // emitting JSON. A 16-item batch with correction examples can
             // otherwise end at MAX_TOKENS without a complete tag set.
             let outputTokens = [ClassificationReasoningEffort.medium, .high].contains(configuration.reasoningEffort) ? 8192 : 4096
-            body = ["systemInstruction": ["parts": [["text": instructions]]],
-                "contents": [["role": "user", "parts": [["text": text]]]],
-                "generationConfig": ["maxOutputTokens": outputTokens, "responseFormat": ["text": ["mimeType": "APPLICATION_JSON", "schema": Self.geminiSchema(schema)]]]]
-            body["tools"] = [["googleSearch": [:]]]
+            var generation: [String: Any] = ["maxOutputTokens": outputTokens,
+                "responseFormat": ["text": ["mimeType": "APPLICATION_JSON", "schema": Self.geminiSchema(schema)]]]
+            if template.hasImages { generation["mediaResolution"] = "MEDIA_RESOLUTION_LOW" }
             if configuration.reasoningEffort != .providerDefault {
-                var generation = body["generationConfig"] as! [String: Any]
                 generation["thinkingConfig"] = ["thinkingLevel": configuration.reasoningEffort.rawValue]
-                body["generationConfig"] = generation
             }
+            body = ["systemInstruction": ["parts": [["text": instructions]]],
+                    "contents": contents, "generationConfig": generation, "tools": [["googleSearch": [:]]]]
         } else {
             body["stream"] = false; body["max_output_tokens"] = 4096
 
         }
         let descriptor = ProviderProtocolRegistry.descriptor(for: profile.type)
-        let plan = try DescriptorBackedProviderProtocol(descriptor: descriptor).requestPlan(for: profile, operation: .generateText, modelIdentifier: configuration.model)
-        return .init(plan: plan, operation: .generateText, prompt: "", body: try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]))
+        var plan = try DescriptorBackedProviderProtocol(descriptor: descriptor).requestPlan(for: profile, operation: .generateText, modelIdentifier: configuration.model)
+        plan.rejectRedirects = template.hasImages
+        return .init(plan: plan, operation: .generateText, prompt: "", body: try JSONSerialization.data(withJSONObject: body, options: template.options))
     }
 }

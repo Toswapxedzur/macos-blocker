@@ -114,11 +114,36 @@ extension ClassifierTypeAsset {
     }
 }
 
+/// Inherited by provider child tasks, including retries after an admission
+/// wait. Check again immediately before sending a previously prepared request.
+public enum ClassificationDispatchGuard {
+    @TaskLocal static var check: (@Sendable () throws -> Void)?
+
+    public static func checkCancellation() throws {
+        try Task.checkCancellation()
+        try check?()
+    }
+}
+
 public enum CloudClassificationCurrency {
-    public static func input(title: String, summary: String?, text: String?, creatorID: String, creatorName: String?) -> String {
+    public static func input(title: String, summary: String?, text: String?, creatorID: String, creatorName: String?, imageCount: Int = 0) -> String {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let data = (try? encoder.encode([title, summary ?? "", text ?? "", creatorID, creatorName ?? ""])) ?? Data()
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        // Preserve text-only fingerprints. Store only the number of images,
+        // so a new resolution or a reordered carousel does not cause a miss.
+        let fingerprint = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return imageCount > 0 ? fingerprint + "+images=\(imageCount)" : fingerprint
+    }
+
+    /// A carousel can hydrate in stages or briefly expose fewer photos.
+    /// Reuse the richer result unless the text or creator has changed.
+    public static func matches(_ saved: String?, textFingerprint: String, imageCount: Int = 0) -> Bool {
+        guard let saved, imageCount >= 0 else { return false }
+        if saved == textFingerprint { return imageCount == 0 }
+        let prefix = textFingerprint + "+images="
+        guard saved.hasPrefix(prefix), let count = Int(saved.dropFirst(prefix.count)),
+              count > 0, saved == prefix + String(count) else { return false }
+        return count >= imageCount
     }
 }
 

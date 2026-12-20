@@ -21,27 +21,64 @@ public struct NativeCollectionInfoRequest: Codable, Equatable, Sendable {
     public init() {}
 }
 
+/// Only the client inputs permitted for one active tagging group.
+/// Never expose its account, model identifier, prompt or credentials.
+public struct NativeEvidencePolicy: Codable, Equatable, Sendable {
+    public let videoThumbnails: Bool
+    public let postImages: Bool
+    public let otherImages: Bool
+    public let postWordLimit: Int
+    public let enabledYouTubeEntryTypes: [String]
+
+    public init(_ type: ClassifierTypeAsset, supportsImages: Bool) {
+        videoThumbnails = supportsImages && type.tagging.videoThumbnails
+        postImages = supportsImages && type.tagging.postImages
+        otherImages = supportsImages && type.tagging.otherImages
+        postWordLimit = type.tagging.postWordLimit
+        enabledYouTubeEntryTypes = type.enabledYouTubeEntryTypes
+    }
+
+    public func permits(platform: String, kind: String?, entryID: String) -> Bool {
+        guard entryID.hasPrefix(platform + ":") else { return false }
+        switch (platform, kind) {
+        case ("youtube", let kind?):
+            guard enabledYouTubeEntryTypes.contains(kind) else { return false }
+            return kind == "post" ? postImages && entryID.hasPrefix("youtube:post:")
+                : videoThumbnails && entryID.hasPrefix("youtube:video:")
+        case ("bilibili", "video"): return videoThumbnails && entryID.hasPrefix("bilibili:video:")
+        case ("reddit", "post"): return postImages && entryID.hasPrefix("reddit:post:")
+        case ("twitter", "post"): return postImages && entryID.hasPrefix("twitter:status:")
+        case ("twitter", "mixed"): return postImages && otherImages && entryID.hasPrefix("twitter:status:")
+        case ("twitter", "other"): return otherImages && entryID.hasPrefix("twitter:status:")
+        default: return false
+        }
+    }
+}
+
 public struct NativeCollectionInfoResponse: Codable, Equatable, Sendable {
     public var enabledPlatformIDs: [String]
     public var classifierPlatformIDs: [String]
     public var taggingPlatformIDs: [String]
+    public var evidencePolicies: [String: NativeEvidencePolicy]?
     /// True when the native app runs in the development environment. Lets the
     /// extension auto-enable dev logging without a manual toggle.
     public var developmentMode: Bool
-    public init(enabledPlatformIDs: [String], classifierPlatformIDs: [String] = [], taggingPlatformIDs: [String] = [], developmentMode: Bool = false) {
+    public init(enabledPlatformIDs: [String], classifierPlatformIDs: [String] = [], taggingPlatformIDs: [String] = [], developmentMode: Bool = false, evidencePolicies: [String: NativeEvidencePolicy]? = nil) {
         self.enabledPlatformIDs = enabledPlatformIDs.sorted()
         self.classifierPlatformIDs = classifierPlatformIDs.sorted()
         self.taggingPlatformIDs = taggingPlatformIDs.sorted()
+        self.evidencePolicies = evidencePolicies
         self.developmentMode = developmentMode
     }
 
-    private enum CodingKeys: String, CodingKey { case enabledPlatformIDs, classifierPlatformIDs, taggingPlatformIDs, developmentMode }
+    private enum CodingKeys: String, CodingKey { case enabledPlatformIDs, classifierPlatformIDs, taggingPlatformIDs, developmentMode, evidencePolicies }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         enabledPlatformIDs = (try container.decodeIfPresent([String].self, forKey: .enabledPlatformIDs) ?? []).sorted()
         classifierPlatformIDs = (try container.decodeIfPresent([String].self, forKey: .classifierPlatformIDs) ?? []).sorted()
         taggingPlatformIDs = (try container.decodeIfPresent([String].self, forKey: .taggingPlatformIDs) ?? []).sorted()
+        evidencePolicies = try container.decodeIfPresent([String: NativeEvidencePolicy].self, forKey: .evidencePolicies)
         developmentMode = try container.decodeIfPresent(Bool.self, forKey: .developmentMode) ?? false
     }
 }
@@ -85,11 +122,14 @@ public struct NativeVideoTagsRequest: Codable, Equatable, Sendable {
     public var newAppearance: Bool?
     public var summary: String?
     public var text: String?
+    public var imageJPEGs: [Data]?
+    public var imageOnly: Bool?
 
     public static let maximumTitleLength = 500
     public static let maximumEvidenceLength = 4_000
 
-    public init(platformID: String, entryID: String, creatorID: String, title: String, summary: String? = nil, text: String? = nil, entryType: String? = nil, newAppearance: Bool? = nil) {
+    public init(platformID: String, entryID: String, creatorID: String, title: String, summary: String? = nil, text: String? = nil, entryType: String? = nil, newAppearance: Bool? = nil,
+                imageJPEGs: [Data]? = nil, imageOnly: Bool? = nil) {
         self.platformID = platformID
         self.entryID = entryID
         self.creatorID = creatorID
@@ -98,9 +138,11 @@ public struct NativeVideoTagsRequest: Codable, Equatable, Sendable {
         self.newAppearance = newAppearance
         self.summary = summary
         self.text = text
+        self.imageJPEGs = imageJPEGs
+        self.imageOnly = imageOnly
     }
 
-    private enum CodingKeys: String, CodingKey { case platformID, entryID, creatorID, title, summary, text, entryType, newAppearance }
+    private enum CodingKeys: String, CodingKey { case platformID, entryID, creatorID, title, summary, text, entryType, newAppearance, imageJPEGs, imageOnly }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -112,6 +154,8 @@ public struct NativeVideoTagsRequest: Codable, Equatable, Sendable {
         newAppearance = try container.decodeIfPresent(Bool.self, forKey: .newAppearance)
         summary = try container.decodeIfPresent(String.self, forKey: .summary)
         text = try container.decodeIfPresent(String.self, forKey: .text)
+        imageJPEGs = try container.decodeIfPresent([Data].self, forKey: .imageJPEGs)
+        imageOnly = try container.decodeIfPresent(Bool.self, forKey: .imageOnly)
     }
 
 
@@ -134,6 +178,16 @@ public struct NativeVideoTagsRequest: Codable, Equatable, Sendable {
         }
         guard (summary?.count ?? 0) <= Self.maximumEvidenceLength,
               (text?.count ?? 0) <= Self.maximumEvidenceLength else {
+            throw NativeVideoTagsError.invalidEvidence
+        }
+        if let images = imageJPEGs {
+            guard !images.isEmpty, images.count <= 20, entryType != nil,
+                  images.reduce(0, { $0 + $1.count }) <= 42_000,
+                  images.allSatisfy({ $0.count >= 4 && $0.starts(with: [0xff, 0xd8, 0xff]) && $0.suffix(2) == Data([0xff, 0xd9]) })
+            else { throw NativeVideoTagsError.invalidEvidence }
+        }
+        // With no pixels this requests a saved decision only.
+        if imageOnly == true && entryType != "post" && entryType != "other" && entryType != "mixed" {
             throw NativeVideoTagsError.invalidEvidence
         }
         if let entryType {
@@ -225,8 +279,11 @@ public struct NativeVideoTagsBatchItem: Codable, Equatable, Sendable {
     public var newAppearance: Bool?
     public var summary: String?
     public var text: String?
+    public var imageJPEGs: [Data]?
+    public var imageOnly: Bool?
 
-    public init(entryID: String, creatorID: String, title: String, summary: String? = nil, text: String? = nil, entryType: String? = nil, newAppearance: Bool? = nil) {
+    public init(entryID: String, creatorID: String, title: String, summary: String? = nil, text: String? = nil, entryType: String? = nil, newAppearance: Bool? = nil,
+                imageJPEGs: [Data]? = nil, imageOnly: Bool? = nil) {
         self.entryID = entryID
         self.creatorID = creatorID
         self.title = title
@@ -234,9 +291,11 @@ public struct NativeVideoTagsBatchItem: Codable, Equatable, Sendable {
         self.newAppearance = newAppearance
         self.summary = summary
         self.text = text
+        self.imageJPEGs = imageJPEGs
+        self.imageOnly = imageOnly
     }
 
-    private enum CodingKeys: String, CodingKey { case entryID, creatorID, title, summary, text, entryType, newAppearance }
+    private enum CodingKeys: String, CodingKey { case entryID, creatorID, title, summary, text, entryType, newAppearance, imageJPEGs, imageOnly }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -247,6 +306,8 @@ public struct NativeVideoTagsBatchItem: Codable, Equatable, Sendable {
         newAppearance = try container.decodeIfPresent(Bool.self, forKey: .newAppearance)
         summary = try container.decodeIfPresent(String.self, forKey: .summary)
         text = try container.decodeIfPresent(String.self, forKey: .text)
+        imageJPEGs = try container.decodeIfPresent([Data].self, forKey: .imageJPEGs)
+        imageOnly = try container.decodeIfPresent(Bool.self, forKey: .imageOnly)
     }
 
 }
@@ -270,7 +331,8 @@ public struct NativeVideoTagsBatchRequest: Codable, Equatable, Sendable {
         for item in items {
             try NativeVideoTagsRequest(
                 platformID: platformID, entryID: item.entryID, creatorID: item.creatorID,
-                title: item.title, summary: item.summary, text: item.text, entryType: item.entryType
+                title: item.title, summary: item.summary, text: item.text, entryType: item.entryType,
+                imageJPEGs: item.imageJPEGs, imageOnly: item.imageOnly
             ).validate()
         }
     }

@@ -13,6 +13,7 @@ struct ClassificationRecoveryContext: Equatable {
         var treeRevision: Int
         var modelVersion: String
         var entryTypes: [String]
+        var tagging: TaggingSettings
         var accountID: String
     }
     var groups: [Group]
@@ -58,7 +59,7 @@ extension VaultClassifierViewModel {
             let account = type.classificationProvider == .chatGPT
                 ? (chatGPTStatus.accountID.isEmpty ? type.chatGPT.accountID : chatGPTStatus.accountID) : ""
             return .init(id: type.id, treeID: type.treeID, treeRevision: type.treeRevision,
-                         modelVersion: type.cloudModelVersion, entryTypes: type.enabledYouTubeEntryTypes,
+                         modelVersion: type.cloudModelVersion, entryTypes: type.enabledYouTubeEntryTypes, tagging: type.tagging,
                          accountID: account)
         })
     }
@@ -92,7 +93,7 @@ extension VaultClassifierViewModel {
         let key = Self.inFlightKey(platformID, item.entryID)
         reconcilePendingClassifications()
         if var pending = pendingCloudClassifications[key] {
-            pending.item = item
+            if item.improves(on: pending.item) { pending.item = item }
             pendingCloudClassifications[key] = pending
             return
         }
@@ -166,6 +167,7 @@ extension VaultClassifierViewModel {
         for (key, item) in items {
             guard var reserved = failedCloudClassifications[key] else { return false }
             reserved.item = item
+            reserved.savedImageCount = nil
             if reserved.retryMissingAnswer == nil {
                 reserved.retryMissingAnswer = reserved.code == .connectionIssue || reserved.code == .serviceUnavailable
             }
@@ -298,8 +300,7 @@ extension VaultClassifierViewModel {
             guard let pending = pendingCloudClassifications[key], canRecoverClassification(pending) else { continue }
             let item = pending.item
             if let cached = coordinator?.cachedVideoTags(platformID: pending.platform, entryID: item.entryID,
-                input: .init(title: item.title, summary: item.summary, text: item.text,
-                             entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) {
+                input: item.classificationInput) {
                 pendingCloudClassifications.removeValue(forKey: key)
                 retireDurablyResolvedFailure(platformID: pending.platform, entryID: item.entryID)
                 clearClassificationIssue(for: key)

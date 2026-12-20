@@ -174,6 +174,9 @@
     const values = {};
     if (!form) return values;
     form.querySelectorAll("[data-field]").forEach((control) => {
+      // Each sharing choice has its own save. Editing instructions must never
+      // resend an old image opt-in or interfere with an unfinished word limit.
+      if (form.dataset.autosaveAction === "saveClassifierTypeTagging" && control.closest("[data-autosave-action]") !== form) return;
       if (control.type === "radio" && !control.checked) return;
       values[control.dataset.field] = control.type === "checkbox"
         ? control.checked
@@ -214,6 +217,10 @@
 
     const key = liveEditKey(form);
     const previous = liveEdits.get(key);
+    if (control.dataset.field === "postWordLimit" && !control.validity.valid) {
+      if (immediate) control.value = previous?.values.postWordLimit ?? control.defaultValue;
+      return true;
+    }
     window.clearTimeout(previous?.timer);
     if (form.dataset.autosaveAction === "saveClassificationProvider" && control.dataset.field === "providerModel") {
       const effort = form.querySelector('[data-field="reasoningEffort"]');
@@ -232,6 +239,8 @@
       return true;
     }
     const edit = { key, formID: form.dataset.formId, action: form.dataset.autosaveAction,
+      // A quick change back to Never still has to cancel an in-flight Always.
+      supersedesSent: form.dataset.autosaveAction === "saveClassifierTypeTagging" && (previous?.sent || previous?.supersedesSent),
       values, identity: {} };
     for (const [attribute, field] of [["typeId", "typeID"], ["providerId", "profileID"], ["connectionType", "type"],
       ["treeId", "treeID"], ["nodeId", "nodeID"], ["id", "id"]]) {
@@ -252,6 +261,8 @@
       case "saveClassifierTypeTagging": return type && {
         minimumConfidence: String(type.tagging?.minimumConfidence ?? 4),
         houseRules: type.tagging?.houseRules || "",
+        postWordLimit: String(type.tagging?.postWordLimit ?? 100),
+        ...Object.fromEntries(IMAGE_FIELDS.map(key => [key, type.tagging?.[key] === true ? "always" : "never"])),
       };
       case "saveYouTubeEntryTypes": return type && Object.fromEntries(
         ["video", "short", "live", "post"].map(kind => [kind, (type.enabledYouTubeEntryTypes || ["video", "short", "live", "post"]).includes(kind)]));
@@ -300,10 +311,13 @@
     edit.timer = null;
     if (edit.sent || composingEdit) return;
     const saved = savedLiveEdit(edit);
-    if (!saved || liveEditMatches(edit, saved)) { liveEdits.delete(edit.key); return; }
+    if (!saved || (!edit.supersedesSent && liveEditMatches(edit, saved))) { liveEdits.delete(edit.key); return; }
     edit.sent = true;
     const values = edit.action === "updateProviderConnection"
-      ? providerConnectionPayload(edit.values, edit.formID) : edit.values;
+      ? providerConnectionPayload(edit.values, edit.formID) : { ...edit.values };
+    if (edit.action === "saveClassifierTypeTagging") {
+      for (const key of IMAGE_FIELDS) if (Object.hasOwn(values, key)) values[key] = values[key] === "always";
+    }
     send(edit.action, { ...edit.identity, ...values });
   }
 
@@ -458,6 +472,8 @@
     return `<div class="workspace-head"><div><h2>${tx(titleKey)}</h2><p class="section-copy" data-info>${tx(copyKey)}</p></div>${statusPill(badge, tone)}</div>`;
   }
 
+  const IMAGE_FIELDS = ["videoThumbnails", "postImages", "otherImages"];
+  const IMAGE_CHOICES = [["never", "tagging.imageNever"], ["always", "tagging.imageAlways"]];
   const CONFIDENCE_CHOICES = [1, 2, 3, 4, 5].map(level => [String(level), `tagging.confidence.${level}`]);
 
   // Read only acknowledged native state: a draft key/model is not ready yet.
@@ -853,6 +869,24 @@
     return Array.from(container?.querySelectorAll("input[data-platform-choice]:checked") || []).map((input) => input.value);
   }
 
+  function taggingContentFields(type) {
+    const autosave = key => `data-form-id="tagging-${key}-${esc(type.id)}" data-type-id="${esc(type.id)}" data-autosave-action="saveClassifierTypeTagging"`;
+    const wordLimit = field("tagging.postWordLimit", "", "postWordLimit", type.tagging?.postWordLimit ?? 100, "text",
+      'inputmode="numeric" required aria-describedby="tagging-word-limit-hint" pattern="[1-9][0-9]{0,2}|1000"');
+    const imageFields = IMAGE_FIELDS.map(key => `<div ${autosave(key)}>
+      ${selectField("tagging." + key, "", key, type.tagging?.[key] === true ? "always" : "never", IMAGE_CHOICES)}
+      ${key === "videoThumbnails" ? `<p class="small-copy">${tx("tagging.videoThumbnailsHint")}</p>` : ""}
+    </div>`).join("");
+    return `<div class="tagging-word-limit" ${autosave("postWordLimit")}>
+        ${wordLimit}<p class="small-copy" id="tagging-word-limit-hint">${tx("tagging.postWordLimitHint")}</p>
+      </div>
+      <div class="tagging-images" role="group" aria-label="${tx("tagging.images")}" aria-describedby="tagging-image-disclosure">
+        <h4>${tx("tagging.images")}</h4>
+        <p id="tagging-image-disclosure">${tx("tagging.imageDisclosure")} ${tx(type.supportsImages === false ? "tagging.imageUnavailable" : "tagging.imageFallback")}</p>
+        <div class="tagging-image-choices">${imageFields}</div>
+      </div>`;
+  }
+
   function browserBridgeWorkspace() {
     const assets = state.assets;
     const classifierTypes = assets.classifierTypes || [];
@@ -875,7 +909,12 @@
       });
       const tagging = classifierType.tagging || { minimumConfidence: 4, houseRules: "" };
       const taggingFormID = `classifier-tagging-form-${classifierType.id}`;
-      const taggingSection = `<section class="section-card gold classifier-type-section classifier-tagging" data-tagging-section><div class="section-header"><div><h3>${tx("cloud.tagging")}</h3></div></div>${selectField("tagging.minimumConfidence", "tagging.minimumConfidenceHint", "minimumConfidence", String(tagging.minimumConfidence), CONFIDENCE_CHOICES)}${textareaField("bridge.localModelHouseRules", "bridge.localModelHouseRulesCopy", "houseRules", tagging.houseRules, 'rows="4" maxlength="4000"')}</section>`;
+      const taggingSection = `<section class="section-card gold classifier-type-section classifier-tagging" data-tagging-section>
+        <div class="section-header"><div><h3>${tx("cloud.tagging")}</h3></div></div>
+        ${selectField("tagging.minimumConfidence", "tagging.minimumConfidenceHint", "minimumConfidence", String(tagging.minimumConfidence), CONFIDENCE_CHOICES)}
+        ${textareaField("bridge.localModelHouseRules", "bridge.localModelHouseRulesCopy", "houseRules", tagging.houseRules, 'rows="4" maxlength="4000"')}
+        ${taggingContentFields(classifierType)}
+      </section>`;
 
       return `<section class="classifier-type-panel" data-form-id="${esc(formID)}" data-type-id="${esc(classifierType.id)}" data-autosave-action="configureClassifierType">
         <div class="classifier-group-header"><div class="classifier-name-row">${field("bridge.typeName", "", "name", classifierType.name, "text", 'maxlength="128"')}</div>

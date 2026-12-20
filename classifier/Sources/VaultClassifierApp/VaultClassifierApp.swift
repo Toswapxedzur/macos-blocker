@@ -32,6 +32,10 @@ struct FailedCloudClassification: Codable {
     /// A model-selection repair permits reappearance only under that group's
     /// repaired configuration. Discard/restart must not arm its old model.
     var retryModelRepair: ModelRepair? = nil
+    // Only the count survives a restart. A weaker cached answer cannot
+    // settle a failed request that included more photos.
+    var savedImageCount: Int? = nil
+    var requiredImageCount: Int { item.imageJPEGs?.count ?? savedImageCount ?? 0 }
 }
 
 /// Keeps failed decisions distinct from a valid empty model answer after an
@@ -65,11 +69,10 @@ final class ClassificationFailureStore {
             guard coordinator.hasClassifierTypes(platformID: failure.platform) else { continue }
             let item = failure.item
             let key = VaultClassifierViewModel.inFlightKey(failure.platform, item.entryID)
-            if candidates.mayMatch(key, item) {
-                let input = VideoClassificationPipeline.Input(title: item.title, summary: item.summary,
-                    text: item.text, entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)
+            if candidates.mayMatch(key, failure) {
+                let input = item.classificationInput
                 guard coordinator.cachedVideoTags(platformID: failure.platform, entryID: item.entryID,
-                    input: input) == nil else { continue }
+                    input: input, minimumImageCount: failure.requiredImageCount) == nil else { continue }
             }
             result[key] = failure
         }
@@ -100,17 +103,29 @@ final class ClassificationFailureStore {
             }
         }
 
-        func mayMatch(_ key: String, _ item: NativeVideoTagsBatchItem) -> Bool {
+        func mayMatch(_ key: String, _ failure: FailedCloudClassification) -> Bool {
+            let item = failure.item
             guard let matches = rows[key] else { return false }
             if matches.contains(where: { $0.source == .humanCorrected }) { return true }
             let fingerprint = CloudClassificationCurrency.input(title: item.title, summary: item.summary,
                 text: item.text, creatorID: item.creatorID, creatorName: creatorNames[key])
-            return matches.contains { $0.inputFingerprint == fingerprint }
+            return matches.contains {
+                CloudClassificationCurrency.matches($0.inputFingerprint, textFingerprint: fingerprint,
+                    imageCount: failure.requiredImageCount)
+            }
         }
     }
 
     func save(_ failures: [String: FailedCloudClassification]) throws {
-        let snapshot = Snapshot(version: 1, failures: failures.values.sorted {
+        // A retry must take any images from a fresh browser observation.
+        // Do not save photos, even on interrupted or rejected classifications.
+        let metadata = failures.values.map { failure -> FailedCloudClassification in
+            var copy = failure
+            if let count = copy.item.imageJPEGs?.count { copy.savedImageCount = count }
+            copy.item.imageJPEGs = nil
+            return copy
+        }
+        let snapshot = Snapshot(version: 1, failures: metadata.sorted {
             VaultClassifierViewModel.inFlightKey($0.platform, $0.item.entryID)
                 < VaultClassifierViewModel.inFlightKey($1.platform, $1.item.entryID)
         })
@@ -449,6 +464,8 @@ enum WebBridgeInputError: Error, LocalizedError {
         let labels = [
             "name": "the name", "houseRules": "tagging instructions",
             "minimumConfidence": "minimum tag confidence",
+            "videoThumbnails": "video thumbnails", "postImages": "post images",
+            "otherImages": "other content images", "postWordLimit": "the post word limit (1–1000)",
             "researchMode": "research for this group",
             "typeID": "the Classifier group",
             "treeID": "the tag tree", "nodeID": "the tag", "parentID": "the parent tag",

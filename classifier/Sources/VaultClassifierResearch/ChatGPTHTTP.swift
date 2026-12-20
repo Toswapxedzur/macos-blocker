@@ -16,10 +16,14 @@ public struct ChatGPTHTTPClient: Sendable {
         return buffer.value
     }
 
+    struct RevokedBeforeSend: Error {}
+
     func inference(_ plan: ChatGPTPlanProtocol.Request, token: String, maximumTextBytes: Int = 262144, withoutDeadline: Bool = false) async throws -> (String, Int?, [RuleAICitation]) {
         let stream = LockedStream(maximumTextBytes: maximumTextBytes)
         var prepared = try request(plan, token: token)
         if withoutDeadline { prepared.timeoutInterval = .infinity }
+        do { try ClassificationDispatchGuard.checkCancellation() }
+        catch { throw RevokedBeforeSend() }
         do {
             try await sender(prepared) { try stream.append($0) }
         } catch var failure as ChatGPTProviderFailure {

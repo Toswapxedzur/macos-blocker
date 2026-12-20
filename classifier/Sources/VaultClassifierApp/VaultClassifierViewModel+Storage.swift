@@ -115,8 +115,7 @@ extension VaultClassifierViewModel {
         guard let failure = failedCloudClassifications[key], let coordinator else { return false }
         let item = failure.item
         guard coordinator.cachedVideoTags(platformID: platformID, entryID: entryID,
-            input: .init(title: item.title, summary: item.summary, text: item.text,
-                         entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) != nil else { return false }
+            input: item.classificationInput, minimumImageCount: failure.requiredImageCount) != nil else { return false }
         let currentRows = coordinator.snapshot().workspaceCatalog.videoClassifications.filter {
             $0.platformID == platformID && $0.entryID == entryID
         }
@@ -134,7 +133,7 @@ extension VaultClassifierViewModel {
         let original = failedCloudClassifications
         var changed = false
         let candidates = ClassificationFailureStore.CacheCandidates(coordinator)
-        for (key, failure) in original where candidates.mayMatch(key, failure.item) {
+        for (key, failure) in original where candidates.mayMatch(key, failure) {
             changed = retireDurablyResolvedFailure(platformID: failure.platform,
                 entryID: failure.item.entryID, persist: false) || changed
         }

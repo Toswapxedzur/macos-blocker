@@ -54,7 +54,12 @@ window.webkit={messageHandlers:{vaultClassifier:{postMessage(message){
     case 'acknowledgeChatGPTPlan':testState.assets.chatGPT.needsWelcome=false;break;
     case 'confirmDeleteClassifierType':testState.assets.classifierTypes=testState.assets.classifierTypes.filter(t=>t.id!==data.typeID);break;
     case 'configureClassifierType':type.name=data.name.trim();break;
-    case 'saveClassifierTypeTagging':type.tagging={minimumConfidence:Number(data.minimumConfidence),houseRules:data.houseRules||''};break;
+    case 'saveClassifierTypeTagging': {
+      const {typeID, ...patch}=data;
+      for(const key of ['minimumConfidence','postWordLimit']) if(key in patch) patch[key]=Number(patch[key]);
+      Object.assign(type.tagging,patch);
+      break;
+    }
     case 'saveClassifierTypeResearch':type.researchEnabled=data.researchMode==='inherit'?null:data.researchMode==='on';break;
     case 'saveResearchSettings':Object.assign(testState.settings.research,data);break;
     case 'updateTag':Object.assign(testState.assets.trees[0].nodes[0],data);break;
@@ -138,12 +143,37 @@ window.runAutosaveTests=async()=>{
   expect(q(name).value==='Latest name','older save response cannot overwrite newer text');
   ackDelay=0;
   const local='[data-form-id="classifier-tagging-form-group-1"] ';
+  const sharing=['videoThumbnails','postImages','otherImages'], field=key=>local+'[data-field="'+key+'"]';
+  const disclosure=q('#tagging-image-disclosure');
+  expect(disclosure.checkVisibility() && disclosure.textContent.includes('ChatGPT') && disclosure.textContent.includes('API charges')
+    && disclosure.textContent.includes('private') && (disclosure.compareDocumentPosition(q(field('videoThumbnails'))) & Node.DOCUMENT_POSITION_FOLLOWING),
+    'visible privacy and usage explanation precedes the opt-ins');
+  expect(sharing.every(key=>q(field(key)).value==='never' && [...q(field(key)).options].map(item=>item.text).join(',')==='Never,Always')
+    && q(field('postWordLimit')).value==='100', 'older groups default to Never and the first 100 words');
+  testState.assets.classifierTypes[0].supportsImages=false;pushSnapshot();
+  expect(q('#tagging-image-disclosure').textContent.includes('text only until'), 'unsupported models disclose text fallback and future sharing');
+  for(const key of sharing) {
+    change(field(key),'always');
+    expect(commands.at(-1).data[key]===true && Object.keys(commands.at(-1).data).length===2,key+' autosaves only its own opt-in');
+  }
+  change(field('videoThumbnails'),'never');
+  expect(commands.at(-1).data.videoThumbnails===false,'an immediate opt-out supersedes an unacknowledged opt-in');
+  change(field('postWordLimit'),'37');
+  expect(commands.at(-1).data.postWordLimit==='37' && Object.keys(commands.at(-1).data).length===2,'word limit saves independently');
+  await new Promise(r=>setTimeout(r,60));
+  expect(q(field('postWordLimit')).value==='37' && q(field('videoThumbnails')).value==='never'
+    && q(field('postImages')).value==='always' && q(field('otherImages')).value==='always','image settings stay independent through delayed responses');
+  const beforeInvalid=commands.length;
+  for(const value of ['','0','1001','1.5']) change(field('postWordLimit'),value);
+  expect(commands.length===beforeInvalid && q(field('postWordLimit')).value==='37','invalid word limits keep the last saved value');
   input(local+'[data-field="houseRules"]','Keep my vocabulary');
   const confidence=q(local+'[data-field="minimumConfidence"]');confidence.value='5';confidence.dispatchEvent(new Event('change',{bubbles:true}));
   expect(commands.at(-1).action==='saveClassifierTypeTagging' && commands.at(-1).data.houseRules==='Keep my vocabulary','confidence saves immediately with the current house-rule draft');
+  expect(sharing.every(key=>!(key in commands.at(-1).data)), 'confidence and rules edits cannot resend image opt-ins');
   await poll(()=>testState.assets.classifierTypes[0].tagging.minimumConfidence===5);
   testState.assets.classifierTypes.push({id:'group-2',name:'Other group',treeID:'tree-1',applicablePlatformIDs:['reddit'],tagging:{minimumConfidence:4,houseRules:'Other rules'},researchEnabled:null,order:1});pushSnapshot();
   q('[data-action="selectType"][data-type-id="group-2"]').click();
+  expect(q('[data-field="postImages"]').value==='never' && q('[data-field="postWordLimit"]').value==='100', 'another group has its own image and text settings');
   const other=q('[data-form-id="classifier-tagging-form-group-2"] [data-field="minimumConfidence"]');
   other.value='2';other.dispatchEvent(new Event('change',{bubbles:true}));
   await poll(()=>testState.assets.classifierTypes[1].tagging.minimumConfidence===2);

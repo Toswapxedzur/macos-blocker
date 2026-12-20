@@ -119,6 +119,39 @@ final class ClassifierMCPTests: XCTestCase {
         XCTAssertEqual(reopened.localState?.workspaceCatalog.classifierTypes.first?.tagging.houseRules, "Use my group vocabulary.")
     }
 
+    func testPartialImageEditsSurviveRestartAndStayInTheirGroup() throws {
+        let vm = try VaultClassifierViewModel(headlessVaultDirectory: directory)
+        XCTAssertNil(vm.mcpPerform(action: "createClassifierType", data: [
+            "name": "A", "platformIDs": ["youtube"], "enabledYouTubeEntryTypes": ["post"]
+        ]).issue)
+        XCTAssertNil(vm.mcpPerform(action: "createClassifierType", data: ["name": "B", "platformIDs": ["reddit"]]).issue)
+        let id = try XCTUnwrap(vm.localState?.workspaceCatalog.classifierTypes.first?.id)
+        func update(_ patch: [String: Any]) -> String? {
+            vm.mcpPerform(action: "saveClassifierTypeTagging", data: patch.merging(["typeID": id]) { _, new in new }).issue
+        }
+        XCTAssertNil(update(["postImages": true, "videoThumbnails": true, "postWordLimit": "37"]))
+        XCTAssertNil(update(["otherImages": true]))
+        XCTAssertNil(update(["minimumConfidence": "5", "houseRules": "Keep my rules"]))
+        XCTAssertNil(update(["videoThumbnails": false]))
+        XCTAssertNotNil(update(["postImages": false, "postWordLimit": 0]))
+        XCTAssertNotNil(update(["houseRules": NSNull()]))
+        LocalStateFile.flushAllPendingWrites()
+        let reopened = try VaultClassifierViewModel(headlessVaultDirectory: directory)
+        let groups = try XCTUnwrap(reopened.localState?.workspaceCatalog.classifierTypes)
+        XCTAssertEqual(groups.first?.tagging, TaggingSettings(minimumConfidence: 5, houseRules: "Keep my rules",
+                                                               postImages: true, otherImages: true, postWordLimit: 37))
+        XCTAssertEqual(groups.last?.tagging, TaggingSettings())
+        let snapshot = try XCTUnwrap(reopened.mcpSnapshot(section: nil)?["classifierTypes"] as? [[String: Any]])
+        let group = try XCTUnwrap(snapshot.first { $0["id"] as? String == id })
+        XCTAssertEqual(group["enabledYouTubeEntryTypes"] as? [String], ["post"])
+        XCTAssertNotNil(group["supportsImages"] as? Bool)
+        let tagging = try XCTUnwrap(group["tagging"] as? [String: Any])
+        XCTAssertEqual(tagging["videoThumbnails"] as? Bool, false)
+        XCTAssertEqual(tagging["postImages"] as? Bool, true)
+        XCTAssertEqual(tagging["otherImages"] as? Bool, true)
+        XCTAssertEqual(tagging["postWordLimit"] as? Int, 37)
+    }
+
     func testPerformRoutesThroughTheDispatcherWithItsValidation() throws {
         let vm = try VaultClassifierViewModel(headlessVaultDirectory: directory)
         let created = vm.mcpPerform(action: "createClassifierType", data: ["name": "X posts", "platformIDs": ["twitter"]])

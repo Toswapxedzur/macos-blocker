@@ -6,11 +6,48 @@ import VaultClassifierCore
 import VaultClassifierBridge
 import VaultClassifierResearch
 
+extension NativeVideoTagsBatchItem {
+    var classificationInput: VideoClassificationPipeline.Input {
+        .init(title: title, summary: summary, text: text, entryID: entryID, creatorID: creatorID,
+              entryType: entryType, imageJPEGs: imageJPEGs ?? [], requiresImage: imageOnly == true)
+    }
+
+    // Apply the current local policy even to old or stale browser clients.
+    func authorizedEvidence(platform: String, policy: NativeEvidencePolicy?) -> Self? {
+        var item = self
+        if policy?.permits(platform: platform, kind: entryType, entryID: entryID) != true {
+            item.imageJPEGs = nil
+        }
+        if imageOnly == true && item.imageJPEGs?.isEmpty != false { return nil }
+        let bounded = item.classificationInput.limitedPost(to: policy?.postWordLimit ?? 100)
+        item.title = bounded.title
+        item.text = bounded.text
+        item.summary = bounded.summary
+        return item
+    }
+
+    // Recycled cards can supply different resolutions of the same thumbnail.
+    // Prefer the fuller set of attachments when a carousel loads in stages.
+    func improves(on previous: Self) -> Bool {
+        var old = previous, new = self
+        old.imageJPEGs = nil
+        new.imageJPEGs = nil
+        return old != new || (imageJPEGs?.count ?? 0) > (previous.imageJPEGs?.count ?? 0)
+    }
+}
+
 // The local-hub request path: decoding browser operations, the per-video classification queue and in-flight de-duplication, resolved-tag broadcasts and source-icon caching.
 // Split out of VaultClassifierApp.swift (CLASSIFIER-INDEPENDENCE §7, Phase 5):
 // same type, same behaviour — pinned by ViewModelCharacterizationTests.
 @MainActor
 extension VaultClassifierViewModel {
+    static func evidencePolicy(platform: String, catalog: WorkspaceCatalog) -> NativeEvidencePolicy? {
+        guard let type = LocalClassifierCoordinator.orderedTypes(for: platform, in: catalog).first,
+              !type.isPaused else { return nil }
+        return NativeEvidencePolicy(type, supportsImages:
+            ClassificationImageSupport.supports(type, providerProfiles: catalog.providerProfiles))
+    }
+
     func handleSharedHubRequest(_ request: SharedHubClient.Request) -> SharedHubClient.Reply {
         handleSharedHubRequestBody(request)
     }
@@ -64,8 +101,7 @@ extension VaultClassifierViewModel {
         if inFlightVideoClassifications.contains(key) { return nil }
         guard let failure = failedCloudClassifications[key] else { return nil }
         if coordinator?.cachedVideoTags(platformID: platformID, entryID: item.entryID,
-            input: .init(title: item.title, summary: item.summary, text: item.text,
-                         entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) != nil {
+            input: item.classificationInput) != nil {
             removePendingClassification(key)
             retireDurablyResolvedFailure(platformID: platformID, entryID: item.entryID)
             clearClassificationIssue(for: key)
@@ -89,7 +125,8 @@ extension VaultClassifierViewModel {
         // Unknown outcomes continue to require a genuine new appearance.
         let repairedDenial = failure.code == .accessDenied && failure.deniedBeforeInference == true
         guard failure.retryWhenSeen == true, item.newAppearance == true || repairedDenial,
-              failure.retryModelRepair != nil || usesOnlyChatGPT(platform: platformID) else { return failure }
+              failure.retryModelRepair != nil || usesOnlyChatGPT(platform: platformID)
+                || failure.requiredImageCount > 0 else { return failure }
         return reserveClassificationRetries([key: item]) ? nil : failure
     }
 
@@ -154,7 +191,10 @@ extension VaultClassifierViewModel {
             // inference when otherwise identical evidence is already in flight.
             item.newAppearance = nil
             let key = Self.inFlightKey(platformID, item.entryID)
+            if let prior = latestCloudClassificationInputs[key], latestCloudClassificationContexts[key] == context,
+               !item.improves(on: prior) { item = prior }
             if var pending = pendingCloudClassifications[key] {
+                if !item.improves(on: pending.item) { item = pending.item }
                 pending.item = item
                 pendingCloudClassifications[key] = pending
                 if pending.nextAttemptAt != nil && !inFlightVideoClassifications.contains(key) { continue }
@@ -207,7 +247,7 @@ extension VaultClassifierViewModel {
                     if let latest, currentContext != nil, latestContext == currentContext {
                         queueVideoClassification(platformID: platformID, items: [latest])
                     }
-                } else if let latest, latest != item, projection != nil {
+                } else if let latest, latest.improves(on: item), projection != nil {
                     queueVideoClassification(platformID: platformID, items: [latest])
                 } else {
                     if let projection {
@@ -250,11 +290,7 @@ extension VaultClassifierViewModel {
             let queued = queuedClassificationContexts[Self.inFlightKey(platformID, item.entryID)]
             return queued == nil || queued == context
         }) else { return [:] }
-        let inputs = chunk.map {
-            VideoClassificationPipeline.Input(
-                title: $0.title, summary: $0.summary, text: $0.text, entryID: $0.entryID, creatorID: $0.creatorID,
-                entryType: $0.entryType)
-        }
+        let inputs = chunk.map(\.classificationInput)
         var projections: [String: VideoTagsProjection]
         do { projections = try await coordinator.classifyVideos(platformID: platformID, items: inputs) }
         catch {
@@ -268,8 +304,7 @@ extension VaultClassifierViewModel {
             projections = [:]
             for item in chunk {
                 if let saved = coordinator.cachedVideoTags(platformID: platformID, entryID: item.entryID,
-                    input: .init(title: item.title, summary: item.summary, text: item.text,
-                        entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) {
+                    input: item.classificationInput) {
                     projections[item.entryID] = saved
                 } else {
                     recordClassificationFailure(platformID: platformID, item: item, error: error, context: context)
@@ -353,11 +388,17 @@ extension VaultClassifierViewModel {
                 return try sharedHubReply(NativeBridgeInfoResponse())
             case .collectionInfo:
                 _ = try JSONDecoder().decode(NativeCollectionInfoRequest.self, from: request.bodyData)
+                let catalog = coordinator.snapshot().workspaceCatalog
+                let enabled = coordinator.enabledClassificationPlatformIDs()
+                var policies = [String: NativeEvidencePolicy]()
+                for platform in enabled {
+                    policies[platform] = Self.evidencePolicy(platform: platform, catalog: catalog)
+                }
                 let response = NativeCollectionInfoResponse(
                     enabledPlatformIDs: coordinator.enabledCollectionPlatformIDs(),
-                    classifierPlatformIDs: Array(Set(coordinator.snapshot().workspaceCatalog.classifierTypes.flatMap(\.applicablePlatformIDs))),
-                    taggingPlatformIDs: coordinator.enabledClassificationPlatformIDs(),
-                    developmentMode: VaultDevLog.shared.isEnabled)
+                    classifierPlatformIDs: Array(Set(catalog.classifierTypes.flatMap(\.applicablePlatformIDs))),
+                    taggingPlatformIDs: enabled,
+                    developmentMode: VaultDevLog.shared.isEnabled, evidencePolicies: policies)
                 collectionDiagnostics?.record(event: "collection-info-served", outcome: response.enabledPlatformIDs.isEmpty ? "disabled" : "enabled")
                 return try sharedHubReply(response)
             case .diagnostic:
@@ -414,16 +455,24 @@ extension VaultClassifierViewModel {
                         entryID: videoTags.entryID, tags: saved.map { Self.nativeVideoTags(from: $0) } ?? [],
                         predicted: saved?.predicted ?? false, pending: false, skipped: saved == nil))
                 }
-                let requestedItem = NativeVideoTagsBatchItem(
+                guard let requestedItem = NativeVideoTagsBatchItem(
                     entryID: videoTags.entryID, creatorID: videoTags.creatorID,
                     title: videoTags.title, summary: videoTags.summary, text: videoTags.text,
-                    entryType: videoTags.entryType, newAppearance: videoTags.newAppearance)
+                    entryType: videoTags.entryType, newAppearance: videoTags.newAppearance,
+                    imageJPEGs: videoTags.imageJPEGs, imageOnly: videoTags.imageOnly
+                ).authorizedEvidence(platform: videoTags.platformID, policy: Self.evidencePolicy(
+                    platform: videoTags.platformID, catalog: coordinator.snapshot().workspaceCatalog)) else {
+                    let saved = coordinator.savedVideoTags(platformID: videoTags.platformID, entryID: videoTags.entryID)
+                    return try sharedHubReply(NativeVideoTagsResponse(platformID: videoTags.platformID,
+                        entryID: videoTags.entryID, tags: saved.map { Self.nativeVideoTags(from: $0) } ?? [],
+                        predicted: saved?.predicted ?? false, skipped: saved == nil))
+                }
                 if let failure = heldFailure(platformID: videoTags.platformID, item: requestedItem) {
                     return try sharedHubReply(NativeVideoTagsResponse(platformID: videoTags.platformID,
                         entryID: videoTags.entryID, tags: [], failureCode: failure.code))
                 }
                 if let cached = coordinator.cachedVideoTags(platformID: videoTags.platformID, entryID: videoTags.entryID,
-                    input: .init(title: videoTags.title, summary: videoTags.summary, text: videoTags.text, entryID: videoTags.entryID, creatorID: videoTags.creatorID, entryType: videoTags.entryType)) {
+                    input: requestedItem.classificationInput) {
                     devLog("video-tags", ["platform": videoTags.platformID, "entry": videoTags.entryID, "outcome": "cached", "tags": "\(cached.tags.count)"])
                     return try sharedHubReply(NativeVideoTagsResponse(
                         platformID: videoTags.platformID, entryID: videoTags.entryID,
@@ -466,7 +515,14 @@ extension VaultClassifierViewModel {
                 var responses: [NativeVideoTagsBatchResponseItem] = []
                 var pendingItems: [NativeVideoTagsBatchItem] = []
                 var cachedCount = 0
-                for item in batch.items {
+                let policy = Self.evidencePolicy(platform: batch.platformID, catalog: coordinator.snapshot().workspaceCatalog)
+                for original in batch.items {
+                    guard let item = original.authorizedEvidence(platform: batch.platformID, policy: policy) else {
+                        let saved = coordinator.savedVideoTags(platformID: batch.platformID, entryID: original.entryID)
+                        responses.append(.init(entryID: original.entryID, tags: saved.map { Self.nativeVideoTags(from: $0) } ?? [],
+                            predicted: saved?.predicted ?? false, skipped: saved == nil))
+                        continue
+                    }
                     if !coordinator.permitsNewClassification(platformID: batch.platformID, entryID: item.entryID,
                         entryType: item.entryType) {
                         let saved = coordinator.savedVideoTags(platformID: batch.platformID, entryID: item.entryID)
@@ -477,7 +533,7 @@ extension VaultClassifierViewModel {
                         responses.append(NativeVideoTagsBatchResponseItem(entryID: item.entryID,
                             tags: [], failureCode: failure.code))
                     } else if let cached = coordinator.cachedVideoTags(platformID: batch.platformID, entryID: item.entryID,
-                        input: .init(title: item.title, summary: item.summary, text: item.text, entryID: item.entryID, creatorID: item.creatorID, entryType: item.entryType)) {
+                        input: item.classificationInput) {
                         cachedCount += 1
                         responses.append(NativeVideoTagsBatchResponseItem(
                             entryID: item.entryID, tags: Self.nativeVideoTags(from: cached), predicted: cached.predicted, pending: false))

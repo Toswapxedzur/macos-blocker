@@ -220,7 +220,19 @@ extension VaultClassifierViewModel {
             return true
         }.flatMap(\.applicablePlatformIDs))
         let matching = failedCloudClassifications.filter { matchingPlatforms.contains($0.value.platform) }
-        for key in matching.keys { failedCloudClassifications.removeValue(forKey: key) }
+        // Never replay an image placeholder or stale pixels on model refresh.
+        // Wait for a browser observation under the current consent settings.
+        var replay: [FailedCloudClassification] = []
+        for (key, failure) in matching {
+            if failure.requiredImageCount > 0 || failure.item.imageOnly == true {
+                failedCloudClassifications[key]?.savedImageCount = failure.requiredImageCount
+                failedCloudClassifications[key]?.item.imageJPEGs = nil
+                failedCloudClassifications[key]?.retryWhenSeen = true
+            } else {
+                failedCloudClassifications.removeValue(forKey: key)
+                replay.append(failure)
+            }
+        }
         if !matching.isEmpty && !persistFailedClassifications() {
             for (key, value) in matching { failedCloudClassifications[key] = value }
             return
@@ -230,7 +242,7 @@ extension VaultClassifierViewModel {
         // the native failure queue. This runs only after a user action.
         sharedHubClient?.broadcast(operation: SharedBrowserBridgeOperation.classifierStateUpdatedBroadcast,
             body: [:] as [String: String])
-        for (platform, items) in Dictionary(grouping: matching.values, by: { $0.platform }) {
+        for (platform, items) in Dictionary(grouping: replay, by: { $0.platform }) {
             broadcastRetryingVideoTags(platformID: platform, entryIDs: items.map { $0.item.entryID })
             queueVideoClassification(platformID: platform, items: items.map(\.item))
         }

@@ -59,13 +59,20 @@ public struct VideoClassificationPipeline: Sendable {
         public let entryID: String
         public let creatorID: String
         public let entryType: String?
-        public init(title: String, summary: String? = nil, text: String? = nil, entryID: String, creatorID: String, entryType: String? = nil) {
+        /// In-memory evidence only. Never part of a collected or classified row.
+        public let imageJPEGs: [Data]
+        public let requiresImage: Bool
+
+        public init(title: String, summary: String? = nil, text: String? = nil, entryID: String,
+                    creatorID: String, entryType: String? = nil, imageJPEGs: [Data] = [], requiresImage: Bool = false) {
             self.title = title
             self.summary = summary
             self.text = text
             self.entryID = entryID
             self.creatorID = creatorID
             self.entryType = entryType
+            self.imageJPEGs = imageJPEGs
+            self.requiresImage = requiresImage
         }
     }
 
@@ -106,6 +113,7 @@ public struct VideoClassificationPipeline: Sendable {
         extraTagMinimumOdds: Double? = nil
     ) async throws -> [VideoClassification] {
         guard !inputs.isEmpty else { return [] }
+        let inputs = inputs.map { $0.prepared(for: classifierType, platformID: platformID) }
         let timing = ProcessInfo.processInfo.environment["VAULT_DECODE_TIMING"] == "1"
         let tStart = DispatchTime.now()
         // Evidence gathering is shared with `primaryPromptParts`, so the
@@ -125,17 +133,22 @@ public struct VideoClassificationPipeline: Sendable {
                 minimumConfidence: minimumConfidence,
                 title: inputs[index].title, summary: inputs[index].summary, text: inputs[index].text,
                 creatorPrior: evidence[index].creatorPrior, creatorVideoCount: evidence[index].creatorVideoCount,
-                correctionExamples: evidence[index].correctionExamples
+                correctionExamples: evidence[index].correctionExamples, isPost: inputs[index].isPost
             )
         }
+        let creatorNames = inputs.map { input in
+            catalog.datasets.lazy.flatMap(\.collectedEntries).first {
+                $0.platformID == platformID && $0.entryID == input.entryID
+            }?.creatorName
+        }
         func request(_ index: Int, _ parts: ClassificationPromptParts) -> LLMClassificationRequest {
-            let creator = catalog.datasets.flatMap(\.collectedEntries).first { $0.platformID == platformID && $0.entryID == inputs[index].entryID }
             return LLMClassificationRequest(
                 staticPrefix: parts.staticPrefix, dynamicSuffix: parts.dynamicSuffix,
                 allowedTagNames: parts.allowedTagNames, maximumTags: maximumTags, minimumTags: minimumTags,
                 minimumConfidence: minimumConfidence,
                 extraTagMinimumOdds: extraTagMinimumOdds,
-                creatorIdentity: creator?.creatorName.isEmpty == false ? creator?.creatorName : inputs[index].creatorID
+                creatorIdentity: creatorNames[index]?.isEmpty == false ? creatorNames[index] : inputs[index].creatorID,
+                imageJPEGs: inputs[index].imageJPEGs, requiresImage: inputs[index].requiresImage
             )
         }
 
@@ -143,7 +156,9 @@ public struct VideoClassificationPipeline: Sendable {
         // knowledge and the matching creator description.
         let primaryParts = inputs.indices.map { parts($0) }
         let tAssembled = DispatchTime.now()
-        let primaryResults = try await llm.classifyAll(primaryParts.enumerated().map { request($0.offset, $0.element) })
+        let requests = primaryParts.enumerated().map { request($0.offset, $0.element) }
+        try ClassificationDispatchGuard.checkCancellation()
+        let primaryResults = try await llm.classifyAll(requests)
         if timing {
             let ms = { (a: DispatchTime, b: DispatchTime) in Double(b.uptimeNanoseconds - a.uptimeNanoseconds) / 1_000_000 }
             FileHandle.standardError.write(Data(String(
@@ -166,7 +181,8 @@ public struct VideoClassificationPipeline: Sendable {
                 tags: tags[index],
                 inputFingerprint: CloudClassificationCurrency.input(
                     title: inputs[index].title, summary: inputs[index].summary, text: inputs[index].text, creatorID: inputs[index].creatorID,
-                    creatorName: catalog.datasets.flatMap(\.collectedEntries).first { $0.platformID == platformID && $0.entryID == inputs[index].entryID }?.creatorName),
+                    creatorName: creatorNames[index],
+                    imageCount: inputs[index].imageJPEGs.count),
                 source: .model,
                 modelVersion: "\(llm.modelVersion)+\(promptVersion)"
             )

@@ -10,6 +10,7 @@ private actor RecoveryFixtureEngine: BatchClassificationEngine {
     private var failure: (any Error)?
     private var empty: Bool
     private(set) var calls = 0
+    private(set) var observed: [LLMClassificationRequest] = []
     private let firstEntered: XCTestExpectation?
     private var continuation: CheckedContinuation<Void, Never>?
 
@@ -25,6 +26,7 @@ private actor RecoveryFixtureEngine: BatchClassificationEngine {
     }
     func classifyBatch(_ requests: [LLMClassificationRequest]) async throws -> [LLMClassificationResult] {
         calls += requests.count
+        observed = requests
         if calls == 1, let firstEntered {
             await withCheckedContinuation { continuation = $0; firstEntered.fulfill() }
         }
@@ -993,4 +995,124 @@ final class ClassificationRecoveryTests: XCTestCase {
         XCTAssertEqual(calls, 0)
     }
 
+}
+
+extension ClassificationRecoveryTests {
+    func testAPIImageRetryAfterSwitchingToTextOnly() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        try configureAPIModelPicker(model)
+        let coordinator = try XCTUnwrap(model.coordinator)
+        var catalog = coordinator.snapshot().workspaceCatalog
+        catalog.classifierTypes[0].classificationProvider = .apiKey
+        catalog.classifierTypes[0].apiKey = .init(profileID: "fixture-api", model: "gpt-6-luna")
+        catalog.classifierTypes[0].tagging.postImages = false
+        try coordinator.updateWorkspaceCatalog(catalog)
+        model.refreshLocalState()
+        var caption = NativeVideoTagsBatchItem(entryID: "youtube:post:caption", creatorID: item.creatorID,
+            title: "A real caption", entryType: "post")
+        let key = VaultClassifierViewModel.inFlightKey("youtube", caption.entryID)
+        model.failedCloudClassifications[key] = .init(platform: "youtube", item: caption, code: .invalidResponse,
+            savedImageCount: 1)
+        await model.retryFailedClassifications(profileID: "fixture-api")
+        XCTAssertFalse(model.inFlightVideoClassifications.contains(key))
+        XCTAssertNotNil(model.heldFailure(platformID: "youtube", item: caption))
+        caption.newAppearance = true
+        XCTAssertNil(model.heldFailure(platformID: "youtube", item: caption))
+        XCTAssertEqual(model.failedCloudClassifications[key]?.requiredImageCount, 0)
+    }
+
+    func testTaggingPrivacyOnLiveBridgeShape() async throws {
+        let engine = RecoveryFixtureEngine()
+        let (model, _) = try makeModel(engine)
+        let coordinator = try XCTUnwrap(model.coordinator)
+        var catalog = coordinator.snapshot().workspaceCatalog
+        let index = try XCTUnwrap(catalog.classifierTypes.firstIndex { $0.id == "recovery-type" })
+        catalog.classifierTypes[index].chatGPT.model = "gpt-6.1-sol"
+        catalog.classifierTypes[index].tagging.postImages = true
+        catalog.classifierTypes[index].tagging.postWordLimit = 3
+        try coordinator.updateWorkspaceCatalog(catalog)
+        let reply = model.handleSharedHubRequest(.init(sourcePeerID:"fixture", requestID:"info",
+            operation:.collectionInfo, bodyData: Data("{}".utf8)))
+        let info = try JSONDecoder().decode(NativeCollectionInfoResponse.self,
+            from: JSONSerialization.data(withJSONObject: XCTUnwrap(reply.body)))
+        let policy = try XCTUnwrap(info.evidencePolicies?["youtube"])
+        XCTAssertTrue(policy.postImages)
+        XCTAssertFalse(policy.videoThumbnails)
+        XCTAssertFalse(policy.otherImages)
+        XCTAssertEqual(policy.postWordLimit, 3)
+        let jpeg = Data([255,216,255] + Array(repeating: UInt8(77), count: 256) + [255,217])
+        var post = NativeVideoTagsBatchItem(entryID:"youtube:post:post01", creatorID:item.creatorID,
+            title:"One two three four five", entryType:"post", imageJPEGs:[jpeg,jpeg])
+        let prepared = try XCTUnwrap(post.authorizedEvidence(platform:"youtube", policy:policy))
+        XCTAssertEqual(prepared.title,"One two three")
+        XCTAssertEqual(prepared.classificationInput.imageJPEGs.count,2)
+        XCTAssertNil(post.authorizedEvidence(platform:"youtube",policy:nil)?.imageJPEGs)
+        XCTAssertFalse(prepared.improves(on: prepared))
+        let batch = NativeVideoTagsBatchRequest(platformID:"youtube",items:[post])
+        try batch.validate()
+        try await awaitDrain(model) {
+            let response = model.handleSharedHubRequest(.init(sourcePeerID:"fixture",requestID:"batch",
+                operation:.videoTagsBatch,bodyData:try JSONEncoder().encode(batch)))
+            XCTAssertNil(response.error)
+        }
+        let submitted = await engine.observed
+        XCTAssertEqual(submitted.last?.imageJPEGs.count,2)
+        XCTAssertTrue(submitted.last?.dynamicSuffix.contains("One two three") == true)
+        XCTAssertFalse(submitted.last?.dynamicSuffix.contains("four five") == true)
+        post.entryID = "youtube:post:private"
+        post.title = "[Image-only post]"
+        post.imageOnly = true
+        XCTAssertNil(post.authorizedEvidence(platform:"youtube",policy:nil))
+        let store = ClassificationFailureStore(fileURL: directory.appendingPathComponent("probe-failure.json"))
+        try store.save(["probe":.init(platform:"youtube",item:post,code:.serviceUnavailable)])
+        let stored = try XCTUnwrap(store.load(coordinator:coordinator).values.first)
+        XCTAssertNil(stored.item.imageJPEGs)
+        XCTAssertEqual(stored.item.imageOnly, true)
+        XCTAssertEqual(stored.requiredImageCount, 2)
+        var richer = prepared
+        richer.imageJPEGs = [jpeg, jpeg, jpeg, jpeg]
+        try store.save(["upgrade": .init(platform: "youtube", item: richer, code: .accessDenied)])
+        let upgrade = try XCTUnwrap(store.load(coordinator: coordinator).values.first)
+        XCTAssertEqual(upgrade.requiredImageCount, 4)
+        XCTAssertNil(upgrade.item.imageJPEGs)
+        let upgradeKey = VaultClassifierViewModel.inFlightKey("youtube", richer.entryID)
+        model.failedCloudClassifications[upgradeKey] = upgrade
+        XCTAssertFalse(model.retireDurablyResolvedFailure(platformID: "youtube", entryID: richer.entryID))
+        model.failedCloudClassifications.removeValue(forKey: upgradeKey)
+        let key = VaultClassifierViewModel.inFlightKey("youtube", post.entryID)
+        model.failedCloudClassifications[key] = stored
+        await model.retryFailedClassifications()
+        XCTAssertEqual(model.failedCloudClassifications[key]?.retryWhenSeen, true)
+        XCTAssertFalse(model.inFlightVideoClassifications.contains(key))
+        var less = prepared
+        less.imageJPEGs = [jpeg]
+        XCTAssertTrue(prepared.improves(on: less))
+        XCTAssertFalse(less.improves(on: prepared))
+        var lookup = stored.item
+        lookup.entryID = prepared.entryID
+        let savedLookup = NativeVideoTagsBatchRequest(platformID: "youtube", items: [lookup])
+        try savedLookup.validate()
+        let response = model.handleSharedHubRequest(.init(sourcePeerID: "fixture", requestID: "saved",
+            operation: .videoTagsBatch, bodyData: try JSONEncoder().encode(savedLookup)))
+        let saved = try JSONDecoder().decode(NativeVideoTagsBatchResponse.self,
+            from: JSONSerialization.data(withJSONObject: XCTUnwrap(response.body)))
+        XCTAssertFalse(try XCTUnwrap(saved.items.first).skipped)
+        XCTAssertFalse(try XCTUnwrap(saved.items.first).pending)
+        var bad = post
+        bad.imageJPEGs = [Data(repeating:0,count:42_001)]
+        XCTAssertThrowsError(try NativeVideoTagsBatchRequest(platformID:"youtube",items:[bad]).validate())
+        bad.imageJPEGs = Array(repeating:jpeg,count:21)
+        XCTAssertThrowsError(try NativeVideoTagsBatchRequest(platformID:"youtube",items:[bad]).validate())
+        catalog.classifierTypes[index].tagging.postImages = false
+        try coordinator.updateWorkspaceCatalog(catalog)
+        let single = NativeVideoTagsRequest(platformID:"youtube",entryID:post.entryID,creatorID:post.creatorID,
+            title:post.title,entryType:"post",imageJPEGs:[jpeg],imageOnly:true)
+        let blocked = model.handleSharedHubRequest(.init(sourcePeerID:"fixture",requestID:"revoked",
+            operation:.videoTags,bodyData:try JSONEncoder().encode(single)))
+        let result = try JSONDecoder().decode(NativeVideoTagsResponse.self,
+            from:JSONSerialization.data(withJSONObject:XCTUnwrap(blocked.body)))
+        XCTAssertTrue(result.skipped)
+        XCTAssertFalse(result.pending)
+    }
 }

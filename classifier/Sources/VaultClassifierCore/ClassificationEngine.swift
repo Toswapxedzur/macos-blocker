@@ -61,6 +61,10 @@ public struct LLMClassificationRequest: Sendable, Equatable {
     /// the app-wide engine configuration.
     public let extraTagMinimumOdds: Double?
     public let creatorIdentity: String?
+    /// Optional, transient evidence for this item only. The caller controls consent.
+    public let imageJPEGs: [Data]
+    /// A captionless item has no usable fallback if photos become unavailable.
+    public let requiresImage: Bool
 
     public init(
         staticPrefix: String,
@@ -70,7 +74,9 @@ public struct LLMClassificationRequest: Sendable, Equatable {
         minimumTags: Int = 0,
         minimumConfidence: Int? = nil,
         extraTagMinimumOdds: Double? = nil,
-        creatorIdentity: String? = nil
+        creatorIdentity: String? = nil,
+        imageJPEGs: [Data] = [],
+        requiresImage: Bool = false
     ) {
         self.staticPrefix = staticPrefix
         self.dynamicSuffix = dynamicSuffix
@@ -80,6 +86,8 @@ public struct LLMClassificationRequest: Sendable, Equatable {
         self.minimumConfidence = minimumConfidence.flatMap { (1...5).contains($0) ? $0 : nil }
         self.extraTagMinimumOdds = extraTagMinimumOdds
         self.creatorIdentity = creatorIdentity
+        self.imageJPEGs = imageJPEGs
+        self.requiresImage = requiresImage
     }
 }
 

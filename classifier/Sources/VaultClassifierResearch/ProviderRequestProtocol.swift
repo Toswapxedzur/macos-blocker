@@ -14,6 +14,8 @@ public struct ProviderRequestPlan: Equatable, Sendable {
     public var authentication: ProviderAuthenticationMethod
     public var authenticationHeader: String?
     public var requiredCredentialFields: [ProviderCredentialField]
+    /// A tagging request with attached photos must stay on its selected endpoint.
+    var rejectRedirects = false
 
     public init(
         url: URL,

@@ -108,6 +108,7 @@ public struct ClassificationReplyFormat: Sendable, Equatable {
 
 public enum ClassificationPromptAssembler {
     public static let maximumEvidenceTextLength = 1_000
+    public static let maximumPostTextLength = 4_000
 
     /// Non-retired tags as readable options, with their parent name for context.
     public static func tagOptions(from tree: TagTreeAsset) -> [LLMTagOption] {
@@ -198,7 +199,8 @@ public enum ClassificationPromptAssembler {
         text: String?,
         creatorPrior: [CreatorPriorTag],
         creatorVideoCount: Int,
-        correctionExamples: [CorrectionPromptExample] = []
+        correctionExamples: [CorrectionPromptExample] = [],
+        isPost: Bool = false
     ) -> String {
         var lines: [String] = []
 
@@ -228,12 +230,17 @@ public enum ClassificationPromptAssembler {
                 }
             }
         }
-        lines.append("Title: \(title)")
+        // A long post uses its first 500 UTF-16 units as the bridge title.
+        // Include the full excerpt once rather than repeating that prefix.
+        let body = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isPost || (!title.isEmpty && body?.hasPrefix(title) != true) {
+            lines.append("Title: \(title)")
+        }
         if let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
             lines.append("Summary: \(String(summary.prefix(maximumEvidenceTextLength)))")
         }
-        if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-            lines.append("Text: \(String(text.prefix(maximumEvidenceTextLength)))")
+        if let body, !body.isEmpty {
+            lines.append("Text: \(String(body.prefix(isPost ? maximumPostTextLength : maximumEvidenceTextLength)))")
         }
         // FINAL CONTRACT (Phase-0, 2026-08-15): the JSON scaffold is the model's
         // structural runway and must be IN the prompt — prefilled in parallel,
@@ -257,7 +264,8 @@ public enum ClassificationPromptAssembler {
         text: String?,
         creatorPrior: [CreatorPriorTag],
         creatorVideoCount: Int,
-        correctionExamples: [CorrectionPromptExample] = []
+        correctionExamples: [CorrectionPromptExample] = [],
+        isPost: Bool = false
     ) -> ClassificationPromptParts {
         let taxonomy = tagOptions(from: tree)
         // De-duplicate names for the allowed set + mapping (a tree with duplicate
@@ -270,7 +278,7 @@ public enum ClassificationPromptAssembler {
         }
         return ClassificationPromptParts(
             staticPrefix: staticPrefix(taxonomy: taxonomy, houseRules: houseRules, maximumTags: maximumTags, minimumTags: minimumTags, minimumConfidence: minimumConfidence),
-            dynamicSuffix: dynamicSuffix(title: title, summary: summary, text: text, creatorPrior: creatorPrior, creatorVideoCount: creatorVideoCount, correctionExamples: correctionExamples),
+            dynamicSuffix: dynamicSuffix(title: title, summary: summary, text: text, creatorPrior: creatorPrior, creatorVideoCount: creatorVideoCount, correctionExamples: correctionExamples, isPost: isPost),
             allowedTagNames: allowedTagNames,
             nameToTagID: nameToTagID
         )
