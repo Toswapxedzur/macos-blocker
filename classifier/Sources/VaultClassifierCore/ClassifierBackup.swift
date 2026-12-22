@@ -167,7 +167,7 @@ public struct ClassifierBackup: Sendable {
                 activeModelIdentity: state.activeModelIdentity,
                 packageChecksum: package.checksum,
                 collectedEntryCount: state.workspaceCatalog.datasets.reduce(0) { $0 + $1.collectedEntries.count },
-                videoClassificationCount: state.workspaceCatalog.videoClassifications.count
+                videoClassificationCount: state.workspaceCatalog.classificationIndex.count
             )
             try encoder.encode(manifest).write(to: staging.appendingPathComponent("manifest.json"), options: .atomic)
             for file in ["model-state.json", "seed-package.json", "manifest.json"] {

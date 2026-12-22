@@ -10,11 +10,11 @@ worker explicitly. A test runner's bundle version is never a product version.
 | Family | Current format | Migration |
 | --- | --- | --- |
 | Rules/editor/usage | `vault.web-store`, flat schema 7 | Compatible raw alpha dictionary preserves opaque keys; canonical browser sanitizer converts flat scopes and retires the saved rule AI model selection. Native writes remain field-surgical. |
-| Classifier | `classifier.state`, flat schema 9 | Older compatible alpha states reconcile cloud groups and archive retired Knowledge/dictionary fields before dropping them from active state. |
+| Classifier | `classifier.state`, flat schema 10 | Schema 9 decisions import directly. Older compatible alpha states reconcile cloud groups and archive retired Knowledge/dictionary fields before dropping them from active state. |
 | Collected entries | `classifier.collected`, envelope schema 1 | Compatible day arrays wrap; dataset/platform/day partitioning remains. |
 | Activity | `activity.settings`, `web-icons`, `colors`, `groups`, `watched-facts`, `records.<category>`, envelope schema 1 | Decode compatible alpha settings/maps/arrays fully before atomic wrapping. |
 | Linked registry | `hub.clusters`, envelope schema 3 (Mac) | Current explicit-link array migrates; retired automatic links remain retired. Mac uses its existing UserDefaults key; Windows uses its existing file. |
-| Local backups | Classifier payload schema 9 and `classifier.backup-manifest` metadata schema 1 | Share the state decoder and storage policy. Retention excludes unreadable or unsupported manifests instead of treating them as oldest and deleting them. ChatGPT credentials are not part of the state payload. |
+| Local backups | Classifier payload schema 10 and `classifier.backup-manifest` metadata schema 1 | Share the state decoder and storage policy. Retention excludes unreadable or unsupported manifests instead of treating them as oldest and deleting them. ChatGPT credentials are not part of the state payload. |
 | Local caches | `provider.model-catalog`, envelope schema 1 | Compatible local model-list cache imports. Dictionary caches/ledgers are dormant and never read by the current app. |
 
 Envelopes contain `storageMetadata` (`format`, `schemaVersion`, `product`,
@@ -64,3 +64,26 @@ schema6 also accepts the browser attachment document version2 as opaque web
 state; native Mac application rules have no browser content surface. Browser
 and Safari attachment ownership and format are documented in canonical browser
 `docs/STORAGE-SCHEMAS.md`.
+
+## Classifier decisions in schema 10
+
+The default limit is 100,000 automatic decisions per catalog, ordered for
+eviction by last update. The index uses tagging group, platform and entry ID.
+Human decisions, including deliberate empty selections, and saved correction
+examples have no age or count limit. An explicit new correction replaces the
+old choice. Earlier examples without a surviving decision remain notes only.
+Creator histograms are derived from the current rows.
+
+Up to 512 rows stay inline. Larger stores use a version 1 manifest in
+`workspaceCatalog.videoClassifications`. It lists a row count and ordered
+SHA-256 digests for immutable JSON pages of up to 512 rows each under
+`state.json.tags/` beside `state.json`. The app stages changed pages before
+atomically replacing the main file. Only previously referenced pages that
+remain byte-identical to the obsolete digest are reclaimed. Interrupted work
+can leave unreferenced pages, which never take precedence over the manifest.
+Unreadable, corrupt or unsupported data must be preserved and refused.
+
+Copy the complete app data directory with the app stopped for a filesystem
+snapshot. The built-in classifier backup remains self-contained with inline
+decisions. An older app cannot read schema 10. Keep a pre-upgrade snapshot
+if rollback is needed.

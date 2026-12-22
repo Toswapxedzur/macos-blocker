@@ -33,13 +33,12 @@ public struct CorrectionExampleSelector: Sendable {
                 platformID: String, tree: TagTreeAsset) {
         let activeNames = Dictionary(tree.nodes.filter { !$0.isRetired }.map { ($0.id, $0.name) },
                                      uniquingKeysWith: { first, _ in first })
-        let corrected = Dictionary(catalog.videoClassifications
-            .filter { $0.classifierTypeID == classifierType.id && $0.platformID == platformID && $0.source == .humanCorrected }
-            .map { ($0.entryID, $0) }, uniquingKeysWith: { first, _ in first })
         candidates = catalog.correctionExamples.compactMap { record in
             guard record.classifierTypeID == classifierType.id,
                   record.platformID == platformID,
-                  let row = corrected[record.entryID],
+                  let row = catalog.videoClassification(classifierTypeID: classifierType.id,
+                                                        platformID: platformID, entryID: record.entryID),
+                  row.source == .humanCorrected,
                   row.treeID == tree.id, row.treeRevision == tree.revision,
                   Set(row.tags.map(\.tagID)) == Set(record.correctTagIDs),
                   record.correctTagIDs.allSatisfy({ activeNames[$0] != nil }) else { return nil }

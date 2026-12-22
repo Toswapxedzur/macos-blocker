@@ -28,7 +28,7 @@ final class DormantKnowledgeTests: XCTestCase {
         let file = root.appendingPathComponent("state.json"); try oldDocument().write(to: file)
         let stateFile = LocalStateFile(url: file)
         let state = try stateFile.load(); stateFile.flushSynchronously()
-        XCTAssertEqual(state.schemaVersion, 9)
+        XCTAssertEqual(state.schemaVersion, LocalClassifierState.currentSchemaVersion)
         let encoded = String(decoding: try Data(contentsOf: file), as: UTF8.self)
         for retired in ["knowledgeEntries", "creatorKnowledge", "researchAttempts", "creatorResearchAccumulators", "\"research\"", "\"dictionaries\""] { XCTAssertFalse(encoded.contains(retired), retired) }
         let archives = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("dormant"), includingPropertiesForKeys: nil)

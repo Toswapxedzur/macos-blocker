@@ -624,8 +624,6 @@ extension VaultClassifierViewModel {
     func watchedTags(keys: [String]) -> [String: [[String: String]]] {
         guard let coordinator, !keys.isEmpty else { return [:] }
         let catalog = coordinator.snapshot().workspaceCatalog
-        var classifications: [String: VideoClassification] = [:]
-        for classification in catalog.videoClassifications { classifications[classification.identityKey] = classification }
         var taxonomies: [String: Taxonomy] = [:]
         var result: [String: [[String: String]]] = [:]
         for key in keys {
@@ -633,7 +631,8 @@ extension VaultClassifierViewModel {
             var tags: [[String: String]] = []
             var seen = Set<String>()
             for type in LocalClassifierCoordinator.orderedTypes(for: platformID, in: catalog) {
-                guard let classification = classifications["\(type.id)\u{1F}\(platformID)\u{1F}\(entryID)"] else { continue }
+                guard let classification = catalog.videoClassification(classifierTypeID: type.id,
+                                                                        platformID: platformID, entryID: entryID) else { continue }
                 let taxonomy: Taxonomy
                 if let known = taxonomies[type.treeID] { taxonomy = known } else {
                     guard let tree = catalog.trees.first(where: { $0.id == type.treeID }),

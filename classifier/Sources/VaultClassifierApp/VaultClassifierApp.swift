@@ -85,27 +85,24 @@ final class ClassificationFailureStore {
     // All possible matches still go through the coordinator's current checks.
     @MainActor
     struct CacheCandidates {
-        private var rows: [String: [VideoClassification]] = [:]
+        private let catalog: WorkspaceCatalog
         private var creatorNames: [String: String] = [:]
 
         init(_ coordinator: LocalClassifierCoordinator) {
-            let catalog = coordinator.snapshot().workspaceCatalog
-            for row in catalog.videoClassifications {
-                let key = VaultClassifierViewModel.inFlightKey(row.platformID, row.entryID)
-                rows[key, default: []].append(row)
-            }
+            catalog = coordinator.snapshot().workspaceCatalog
             // Match collectedEntry's first dataset/entry ordering.
             for dataset in catalog.datasets {
                 for entry in dataset.collectedEntries {
                     let key = VaultClassifierViewModel.inFlightKey(entry.platformID, entry.entryID)
-                    if rows[key] != nil, creatorNames[key] == nil { creatorNames[key] = entry.creatorName }
+                    if creatorNames[key] == nil { creatorNames[key] = entry.creatorName }
                 }
             }
         }
 
         func mayMatch(_ key: String, _ failure: FailedCloudClassification) -> Bool {
             let item = failure.item
-            guard let matches = rows[key] else { return false }
+            let matches = catalog.classifications(platformID: failure.platform, entryID: item.entryID)
+            guard !matches.isEmpty else { return false }
             if matches.contains(where: { $0.source == .humanCorrected }) { return true }
             let fingerprint = CloudClassificationCurrency.input(title: item.title, summary: item.summary,
                 text: item.text, creatorID: item.creatorID, creatorName: creatorNames[key])

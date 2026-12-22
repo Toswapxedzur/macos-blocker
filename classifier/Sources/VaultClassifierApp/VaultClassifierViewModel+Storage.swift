@@ -116,9 +116,7 @@ extension VaultClassifierViewModel {
         let item = failure.item
         guard coordinator.cachedVideoTags(platformID: platformID, entryID: entryID,
             input: item.classificationInput, minimumImageCount: failure.requiredImageCount) != nil else { return false }
-        let currentRows = coordinator.snapshot().workspaceCatalog.videoClassifications.filter {
-            $0.platformID == platformID && $0.entryID == entryID
-        }
+        let currentRows = coordinator.snapshot().workspaceCatalog.classifications(platformID: platformID, entryID: entryID)
         guard !currentRows.isEmpty, currentRows.allSatisfy(coordinator.isVideoClassificationPublished) else { return false }
         failedCloudClassifications.removeValue(forKey: key)
         if persist, !persistFailedClassifications() {

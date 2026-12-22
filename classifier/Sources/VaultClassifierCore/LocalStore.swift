@@ -10,7 +10,7 @@ import Foundation
 /// classifier, audit, content-block policy — now the extension's) are simply never
 /// read, and so are never written back; see LegacyStateDecodeTests.
 public struct LocalClassifierState: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 9
+    public static let currentSchemaVersion = 10
     /// These are alpha document schemas, not beta product major numbers.
     /// Compatible unversioned/schema-1 forms reconcile once to schema 2.
     public static let minimumSupportedSchemaVersion = 0
@@ -42,6 +42,8 @@ public struct LocalClassifierState: Codable, Equatable, Sendable {
         self.signedRollbackIdentities = Self.normalizedRollbackIdentities(signedRollbackIdentities)
     }
 
+    private enum RequiredCatalogKeys: String, CodingKey { case videoClassifications, correctionExamples }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, storageMetadata, settings, workspaceCatalog, backupConfiguration
         case activeModelIdentity, highestAcceptedSignedRelease, signedRollbackIdentities
@@ -60,7 +62,17 @@ public struct LocalClassifierState: Codable, Equatable, Sendable {
         schemaVersion = Self.currentSchemaVersion
         storageMetadata = policy.metadata
         settings = try container.decodeIfPresent(ClassifierSettings.self, forKey: .settings) ?? .init()
-        workspaceCatalog = try container.decodeIfPresent(WorkspaceCatalog.self, forKey: .workspaceCatalog) ?? .starter()
+        if storedVersion >= 9 {
+            workspaceCatalog = try container.decode(WorkspaceCatalog.self, forKey: .workspaceCatalog)
+            let catalog = try container.nestedContainer(keyedBy: RequiredCatalogKeys.self, forKey: .workspaceCatalog)
+            guard catalog.contains(.videoClassifications), try !catalog.decodeNil(forKey: .videoClassifications),
+                  catalog.contains(.correctionExamples),
+                  try !catalog.decodeNil(forKey: .correctionExamples) else {
+                throw StorageSchemaError.unsupported("missing classification records")
+            }
+        } else {
+            workspaceCatalog = try container.decodeIfPresent(WorkspaceCatalog.self, forKey: .workspaceCatalog) ?? .starter()
+        }
         backupConfiguration = try container.decodeIfPresent(LocalBackupConfiguration.self, forKey: .backupConfiguration)
         activeModelIdentity = (try? container.decodeIfPresent(ActiveModelIdentity.self, forKey: .activeModelIdentity)) ?? nil
         if activeModelIdentity?.isStructurallyValid != true { activeModelIdentity = nil }
@@ -128,6 +140,7 @@ public final class LocalStateFile: @unchecked Sendable {
     /// Successfully written day-file contents, including partial batch progress.
     /// This lets Retry finish or Discard reverse a failed day/main publication.
     private static var writtenDays: [String: [String: [CollectedPlatformEntry]]] = [:]
+    private static var tagReceipts: [String: ClassificationPages.Receipt] = [:]
     private static var publishedDays: [String: [String: [CollectedPlatformEntry]]] = [:]
 
     public init(url: URL) { self.url = url }
@@ -145,6 +158,7 @@ public final class LocalStateFile: @unchecked Sendable {
     public func load(or defaultState: LocalClassifierState = .init()) throws -> LocalClassifierState {
         Self.ioQueue.sync {}
         guard let storedData = try Self.optionalData(at: url) else {
+            try ClassificationPages.requireNoOrphanPages(at: url)
             let physical = try? Self.physicalSnapshot(at: url)
             Self.lock.withLock {
                 if Self.published[url.path] == nil {
@@ -160,7 +174,8 @@ public final class LocalStateFile: @unchecked Sendable {
             }
             return defaultState
         }
-        var state = try JSONDecoder().decode(LocalClassifierState.self, from: storedData)
+        let tagReader = ClassificationPages.Reader(url, .load)
+        var state = try ClassificationPages.decode(storedData, reader: tagReader)
         let paths = try Self.collectionPaths(for: state)
         try DormantKnowledgeArchive.preserve(from: storedData, beside: url)
         let directory = collectedDirectory
@@ -194,6 +209,7 @@ public final class LocalStateFile: @unchecked Sendable {
         let physical = try? Self.physicalSnapshot(at: url)
         Self.lock.lock()
         if Self.pending[url.path] == nil {
+            Self.tagReceipts[url.path] = tagReader.receipt
             Self.writtenDays[url.path] = days
             Self.publishedDays[url.path] = days
             Self.published[url.path] = state
@@ -223,6 +239,7 @@ public final class LocalStateFile: @unchecked Sendable {
     public func save(_ state: LocalClassifierState) throws {
         // Report known refusals to the caller before enqueueing a replacement
         // or retention deletion. The queued writer repeats this fresh check.
+        try state.workspaceCatalog.validateClassificationStores()
         _ = try Self.writePlan(for: state, url: url)
         let key = url.path
         let fileURL = url
@@ -399,7 +416,7 @@ public final class LocalStateFile: @unchecked Sendable {
                 }
                 let data = try Data(contentsOf: path)
                 if main {
-                    let state = try JSONDecoder().decode(LocalClassifierState.self, from: data)
+                    let state = try ClassificationPages.decode(data, reader: .init(url, .verify))
                     _ = try collectionPaths(for: state)
                 } else if path.pathExtension == "json" { _ = try collectedEntries(from: data) }
                 guard let after = try attributes(path), identity(before) == identity(after) else {
@@ -482,10 +499,14 @@ public final class LocalStateFile: @unchecked Sendable {
         return (days, previous)
     }
 
-    private static func validateStateDestination(_ url: URL) throws {
+    private static func validateStateDestination(_ url: URL, verifying previous: ClassificationPages.Receipt? = nil) throws {
+        let reader = ClassificationPages.Reader(url, previous == nil ? .header : .verify, previous: previous ?? .init())
         if let data = try optionalData(at: url) {
-            let state = try JSONDecoder().decode(LocalClassifierState.self, from: data)
+            let state = try ClassificationPages.decode(data, reader: reader)
             _ = try collectionPaths(for: state)
+        }
+        if let previous, previous.manifest != reader.receipt.manifest {
+            throw LocalStatePublicationError.savedDataUnverified
         }
     }
 
@@ -524,6 +545,9 @@ public final class LocalStateFile: @unchecked Sendable {
         let manager = FileManager.default
         let policy = StorageSchemaPolicy(format: "classifier.state", currentSchema: LocalClassifierState.currentSchemaVersion)
         let (days, previous) = try writePlan(for: state, url: url)
+        let oldTags = lock.withLock { tagReceipts[url.path] ?? .init() }
+        if try optionalData(at: url) == nil { try ClassificationPages.requireNoOrphanPages(at: url) }
+        try validateStateDestination(url, verifying: oldTags)
         if lock.withLock({ physicalProgress[url.path] == nil && !unverifiedPhysical.contains(url.path) }) {
             let physical = try? physicalSnapshot(at: url)
             lock.withLock { if physicalProgress[url.path] == nil { physicalProgress[url.path] = physical } }
@@ -539,7 +563,12 @@ public final class LocalStateFile: @unchecked Sendable {
         slim.schemaVersion = LocalClassifierState.currentSchemaVersion
         slim.storageMetadata = policy.metadata
         for index in slim.workspaceCatalog.datasets.indices { slim.workspaceCatalog.datasets[index].collectedEntries = [] }
+        let staging = ClassificationPages.Staging()
+        defer { staging.cancel() }
+        let newTags = try ClassificationPages.stage(slim.workspaceCatalog.classificationIndex, at: url,
+                                                     previous: oldTags, staging: staging)
         let encoder = JSONEncoder()
+        encoder.userInfo[.tagPages] = newTags.manifest
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let directory = collectedDirectory(for: url)
         let compact = JSONEncoder()
@@ -567,9 +596,12 @@ public final class LocalStateFile: @unchecked Sendable {
         }
         // Day processing can take time. Refuse a newly unsupported main
         // destination too, and don't advance its cache before persistence.
-        try validateStateDestination(url)
         let mainData = try encoder.encode(slim)
+        try validateStateDestination(url, verifying: oldTags)
+        try ClassificationPages.verifyStaged(newTags, previous: oldTags, at: url)
         try mainData.write(to: url, options: .atomic)
+        staging.committed()
+        lock.withLock { tagReceipts[url.path] = newTags }
         recordPhysicalFile(mainData, relative: "main", url: url)
         try VaultPrivateFile.restrict(url, fileManager: manager)
         lock.lock()
@@ -580,6 +612,7 @@ public final class LocalStateFile: @unchecked Sendable {
         let actualJSON = Set(physicalProgress[url.path]?.nodes.keys.filter { $0.hasPrefix("collected/") && $0.hasSuffix(".json") } ?? [])
         publishedPhysical[url.path] = !unverifiedPhysical.contains(url.path) && expectedJSON == actualJSON ? physicalProgress[url.path] : nil
         lock.unlock()
+        ClassificationPages.retire(oldTags, keeping: newTags, at: url)
     }
 
     /// Collected entries grouped by their day file ("<dataset>/<platform>/<day>.json").

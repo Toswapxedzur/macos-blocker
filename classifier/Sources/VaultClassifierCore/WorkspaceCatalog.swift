@@ -45,18 +45,20 @@ public struct WorkspaceCatalog: Codable, Equatable, Sendable {
     /// the local WebView; browser-bridge messages and request diagnostics do
     /// not include them.
     public var providerProfiles: [APIKeyProviderProfile]
-    // Classification records (see ClassificationRecords.swift): per-video
-    // labels, the grounded-research knowledge map, user corrections, and the derived
-    // creator priors. Empty until the new pipeline populates them.
-    public var videoClassifications: [VideoClassification]
+    // Materialize arrays only for interchange and explicit bulk edits.
+    var classificationIndex = ClassificationIndex()
+    public var videoClassifications: [VideoClassification] {
+        get { classificationIndex.rows }
+        set { classificationIndex = ClassificationIndex(newValue) }
+    }
     public var correctionExamples: [CorrectionExample]
-    public var creatorHistograms: [CreatorTagHistogram]
+    public var creatorHistograms: [CreatorTagHistogram] { classificationIndex.histograms }
     /// Days to keep collected entries on every platform that doesn't set its
     /// own Keep (`PlatformBinding.collectionKeepDays`); 0 = forever. Default
     /// 365 (owner 2026-09-30; it follows Activity's "Keep all history").
     public var collectionKeepDays: Int = 365
 
-    public init(trees: [TagTreeAsset] = [], datasets: [ClassificationDataset] = [], bindings: [PlatformBinding] = [], classifierTypes: [ClassifierTypeAsset] = [], tokenUsage: [TokenUsageRecord] = [], providerRequestRecords: [ProviderRequestRecord] = [], providerProfiles: [APIKeyProviderProfile] = [], videoClassifications: [VideoClassification] = [], correctionExamples: [CorrectionExample] = [], creatorHistograms: [CreatorTagHistogram] = []) {
+    public init(trees: [TagTreeAsset] = [], datasets: [ClassificationDataset] = [], bindings: [PlatformBinding] = [], classifierTypes: [ClassifierTypeAsset] = [], tokenUsage: [TokenUsageRecord] = [], providerRequestRecords: [ProviderRequestRecord] = [], providerProfiles: [APIKeyProviderProfile] = [], videoClassifications: [VideoClassification] = [], correctionExamples: [CorrectionExample] = []) {
         self.trees = trees
         self.datasets = datasets
         self.bindings = bindings
@@ -64,9 +66,8 @@ public struct WorkspaceCatalog: Codable, Equatable, Sendable {
         self.tokenUsage = tokenUsage
         self.providerRequestRecords = providerRequestRecords
         self.providerProfiles = providerProfiles
-        self.videoClassifications = videoClassifications
+        self.classificationIndex = ClassificationIndex(videoClassifications)
         self.correctionExamples = correctionExamples
-        self.creatorHistograms = creatorHistograms
     }
 
     public static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1_000) }
@@ -274,6 +275,24 @@ public struct WorkspaceCatalog: Codable, Equatable, Sendable {
     }
 
 
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(trees, forKey: .trees)
+        try c.encode(datasets, forKey: .datasets)
+        try c.encode(bindings, forKey: .bindings)
+        try c.encode(classifierTypes, forKey: .classifierTypes)
+        try c.encode(tokenUsage, forKey: .tokenUsage)
+        try c.encode(providerRequestRecords, forKey: .providerRequestRecords)
+        try c.encode(providerProfiles, forKey: .providerProfiles)
+        try c.encode(collectionKeepDays, forKey: .collectionKeepDays)
+        try c.encode(correctionExamples, forKey: .correctionExamples)
+        if let manifest = encoder.userInfo[.tagPages] as? ClassificationPages.Manifest {
+            try c.encode(manifest, forKey: .videoClassifications)
+        } else {
+            try c.encode(videoClassifications, forKey: .videoClassifications)
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         trees = try container.decodeIfPresent([TagTreeAsset].self, forKey: .trees) ?? []
@@ -289,23 +308,37 @@ public struct WorkspaceCatalog: Codable, Equatable, Sendable {
         providerProfiles = importedProviders.compactMap(\.value)
         let retiredProviderIDs = Set(importedProviders.compactMap(\.retiredID))
         providerRequestRecords.removeAll { retiredProviderIDs.contains($0.profileID) }
-        videoClassifications = try container.decodeIfPresent([VideoClassification].self, forKey: .videoClassifications) ?? []
+        if container.contains(.videoClassifications),
+           (try? container.nestedUnkeyedContainer(forKey: .videoClassifications)) == nil {
+            let manifest = try container.decode(ClassificationPages.Manifest.self, forKey: .videoClassifications)
+            guard let reader = decoder.userInfo[.tagPages] as? ClassificationPages.Reader else {
+                throw StorageSchemaError.unsupported("missing classifier tag page store")
+            }
+            classificationIndex = try reader.read(manifest)
+        } else {
+            classificationIndex = ClassificationIndex(try container.decodeIfPresent([VideoClassification].self, forKey: .videoClassifications) ?? [])
+        }
         correctionExamples = try container.decodeIfPresent([CorrectionExample].self, forKey: .correctionExamples) ?? []
-        creatorHistograms = try container.decodeIfPresent([CreatorTagHistogram].self, forKey: .creatorHistograms) ?? []
+        // Check legacy derived data but always rebuild from the authoritative decisions.
+        if let legacy = try container.decodeIfPresent([CreatorTagHistogram].self, forKey: .creatorHistograms) {
+            try unique(legacy.map(\.id))
+        }
         collectionKeepDays = max(0, try container.decodeIfPresent(Int.self, forKey: .collectionKeepDays) ?? 365)
         // One-way retirement: never convert a local group into a cloud group
         // or start sending its data to a provider without a new selection.
         let activeGroupIDs = Set(classifierTypes.map(\.id))
         // Older Local group deletion could leave model rows behind. Recognize
         // only that retired engine's orphan rows; preserve unrelated stored data.
-        let orphanLocalIDs = Set(videoClassifications.filter {
+        let orphanLocalIDs = Set(classificationIndex.pages.lazy.flatMap(\.rows).filter {
             !activeGroupIDs.contains($0.classifierTypeID)
                 && ($0.modelVersion.hasPrefix("llamacpp/") || $0.modelVersion.hasPrefix("stub/"))
         }.map(\.classifierTypeID))
         let retiredDataIDs = retiredIDs.union(orphanLocalIDs)
-        videoClassifications.removeAll { retiredDataIDs.contains($0.classifierTypeID) }
+        if !retiredDataIDs.isEmpty {
+            videoClassifications.removeAll { retiredDataIDs.contains($0.classifierTypeID) }
+        }
         correctionExamples.removeAll { retiredDataIDs.contains($0.classifierTypeID) }
-        creatorHistograms.removeAll { retiredDataIDs.contains($0.classifierTypeID) }
+        try validateClassificationStores()
         let retainedTrees = Set(bindings.map(\.treeID) + classifierTypes.map(\.treeID))
         trees.removeAll { retiredTrees.contains($0.id) && !retainedTrees.contains($0.id) }
         for i in bindings.indices where retiredIDs.contains(bindings[i].activeClassifierTypeID ?? "") {

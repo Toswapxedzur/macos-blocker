@@ -93,6 +93,7 @@ final class ClassificationFailureSettlementTests: XCTestCase {
         var catalog = coordinator.snapshot().workspaceCatalog
         let row = try XCTUnwrap(catalog.videoClassifications.first)
         let type = try XCTUnwrap(catalog.classifierTypes.first { $0.id == row.classifierTypeID })
+        var rows = catalog.videoClassifications
         for i in 0..<4999 {
             var copy = row
             copy.id = "saved-\(i)"
@@ -102,8 +103,9 @@ final class ClassificationFailureSettlementTests: XCTestCase {
                 copy.modelVersion = type.cloudModelVersion + "+p7"
                 copy.inputFingerprint = String(repeating: "0", count: 64)
             }
-            catalog.videoClassifications.append(copy)
+            rows.append(copy)
         }
+        catalog.videoClassifications = rows
         try coordinator.updateWorkspaceCatalog(catalog)
         XCTAssertNil(coordinator.flushPendingPublication())
         XCTAssertEqual(coordinator.snapshot().workspaceCatalog.videoClassifications.count, 5000)

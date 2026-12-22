@@ -109,10 +109,14 @@ public struct VideoClassification: Codable, Equatable, Sendable, Identifiable {
         creatorID = try container.decode(String.self, forKey: .creatorID)
         treeID = try container.decode(String.self, forKey: .treeID)
         treeRevision = try container.decode(Int.self, forKey: .treeRevision)
-        tags = try container.decodeIfPresent([ScoredTag].self, forKey: .tags) ?? []
+        tags = try container.decode([ScoredTag].self, forKey: .tags)
         // (Legacy `unknownTerms` key is intentionally ignored on decode — dropped in Phase 1.)
         inputFingerprint = try container.decodeIfPresent(String.self, forKey: .inputFingerprint)
-        source = (try? container.decodeIfPresent(VideoClassificationSource.self, forKey: .source)) ?? .model
+        // Pre-retirement knowledge-assisted predictions were automatic too.
+        let origin = try container.decode(String.self, forKey: .source)
+        if origin == "modelKnowledge" { source = .model }
+        else if let known = VideoClassificationSource(rawValue: origin) { source = known }
+        else { throw StorageSchemaError.unsupported("classification source") }
         modelVersion = try container.decodeIfPresent(String.self, forKey: .modelVersion) ?? ""
         createdAtMilliseconds = try container.decode(Int64.self, forKey: .createdAtMilliseconds)
         updatedAtMilliseconds = try container.decode(Int64.self, forKey: .updatedAtMilliseconds)
@@ -293,85 +297,37 @@ public struct CreatorTagHistogram: Codable, Equatable, Sendable, Identifiable {
 }
 
 public extension WorkspaceCatalog {
-    static let maximumRetainedVideoClassifications = 5_000
-    static let maximumCorrectionExamples = 5_000
+    /// Only automatic decisions consume this allowance.
+    static let maximumRetainedVideoClassifications = 100_000
     static let minimumRetainedCreatorScore = 0.05
     static let creatorScoreTolerance = 0.05
 
     /// The current per-video classification for a type + platform + video.
     func videoClassification(classifierTypeID: String, platformID: String, entryID: String) -> VideoClassification? {
-        let key = "\(classifierTypeID)\u{1F}\(platformID)\u{1F}\(entryID)"
-        return videoClassifications.first { $0.identityKey == key }
+        classificationIndex.lookup(type: classifierTypeID, platform: platformID, id: entryID)
     }
 
-    /// Insert or replace a per-video classification (current per type/platform/video),
-    /// then refresh the affected creator's derived histogram. Bounded by trimming the
-    /// oldest when over the retention cap.
+    func classifications(platformID: String, entryID: String) -> [VideoClassification] {
+        classificationIndex.matches(platform: platformID, id: entryID)
+    }
+
     mutating func upsertVideoClassification(_ classification: VideoClassification) {
-        if let index = videoClassifications.firstIndex(where: { $0.identityKey == classification.identityKey }) {
-            videoClassifications[index] = classification
-        } else {
-            videoClassifications.append(classification)
-            if videoClassifications.count > Self.maximumRetainedVideoClassifications {
-                videoClassifications.sort { $0.updatedAtMilliseconds > $1.updatedAtMilliseconds }
-                videoClassifications = Array(videoClassifications.prefix(Self.maximumRetainedVideoClassifications))
-            }
-        }
-        rebuildCreatorHistogram(
-            classifierTypeID: classification.classifierTypeID,
-            platformID: classification.platformID,
-            creatorID: classification.creatorID
-        )
+        classificationIndex.upsert(classification, limit: Self.maximumRetainedVideoClassifications)
     }
 
-    /// The derived (view-history) creator prior, if any videos have been classified.
+    /// Creator priors are derived only from the retained slots for that creator.
     func creatorHistogram(classifierTypeID: String, platformID: String, creatorID: String) -> CreatorTagHistogram? {
-        let key = CreatorTagHistogram.key(classifierTypeID: classifierTypeID, platformID: platformID, creatorID: creatorID)
-        return creatorHistograms.first { $0.id == key }
+        classificationIndex.histogram(CreatorTagHistogram.key(classifierTypeID: classifierTypeID,
+                                                               platformID: platformID, creatorID: creatorID))
     }
 
-    /// Recompute one creator's histogram from its `VideoClassification` rows
-    /// (count-all: every classified video contributes; the mean down-weights weak
-    /// tags). O(videos for that creator); cheap given the retention cap.
-    mutating func rebuildCreatorHistogram(classifierTypeID: String, platformID: String, creatorID: String) {
-        var histogram = CreatorTagHistogram(classifierTypeID: classifierTypeID, platformID: platformID, creatorID: creatorID)
-        for classification in videoClassifications
-        where classification.classifierTypeID == classifierTypeID
-            && classification.platformID == platformID
-            && classification.creatorID == creatorID {
-            histogram.record(classification.tags, at: classification.updatedAtMilliseconds)
-        }
-        if let index = creatorHistograms.firstIndex(where: { $0.id == histogram.id }) {
-            if histogram.videoCount == 0 { creatorHistograms.remove(at: index) }
-            else { creatorHistograms[index] = histogram }
-        } else if histogram.videoCount > 0 {
-            creatorHistograms.append(histogram)
-        }
-    }
-
-    /// Rebuild every creator histogram from scratch (e.g. after a bulk import).
     mutating func rebuildAllCreatorHistograms() {
-        var byKey: [String: CreatorTagHistogram] = [:]
-        for classification in videoClassifications {
-            let key = CreatorTagHistogram.key(
-                classifierTypeID: classification.classifierTypeID,
-                platformID: classification.platformID,
-                creatorID: classification.creatorID
-            )
-            var histogram = byKey[key] ?? CreatorTagHistogram(
-                classifierTypeID: classification.classifierTypeID,
-                platformID: classification.platformID,
-                creatorID: classification.creatorID
-            )
-            histogram.record(classification.tags, at: classification.updatedAtMilliseconds)
-            byKey[key] = histogram
-        }
-        creatorHistograms = Array(byKey.values)
+        classificationIndex = ClassificationIndex(videoClassifications)
     }
 
     /// Stores one authoritative correction per classifier type/platform/video.
     /// Replacing an existing identity retains its stable id, while new examples
-    /// are kept newest-first under the catalog's persisted bound.
+    /// are kept newest-first. An automatic result cannot evict a correction or its note.
     mutating func appendCorrectionExample(_ example: CorrectionExample) {
         let identity = "\(example.classifierTypeID)\u{1F}\(example.platformID)\u{1F}\(example.entryID)"
         if let index = correctionExamples.firstIndex(where: {
@@ -389,30 +345,14 @@ public extension WorkspaceCatalog {
             }
             return $0.id < $1.id
         }
-        if correctionExamples.count > Self.maximumCorrectionExamples {
-            correctionExamples = Array(correctionExamples.prefix(Self.maximumCorrectionExamples))
-        }
     }
 
-    /// Light structural validation for the new stores. Empty stores pass trivially,
-    /// so existing/greenfield states are unaffected.
     func validateClassificationStores() throws {
-        guard videoClassifications.count <= Self.maximumRetainedVideoClassifications else {
+        guard classificationIndex.automaticCount <= Self.maximumRetainedVideoClassifications,
+              !classificationIndex.invalidRecord else {
             throw WorkspaceCatalogError.invalidCollectedEntry("videoClassifications")
         }
-        guard correctionExamples.count <= Self.maximumCorrectionExamples else {
-            throw WorkspaceCatalogError.invalidCollectedEntry("localLLMStores")
-        }
-        try llmUniqueIDs(videoClassifications.map(\.id))
         try llmUniqueIDs(correctionExamples.map(\.id))
-        try llmUniqueIDs(creatorHistograms.map(\.id))
-        for classification in videoClassifications {
-            guard !classification.id.isEmpty, !classification.entryID.isEmpty,
-                  !classification.classifierTypeID.isEmpty, !classification.platformID.isEmpty,
-                  classification.tags.allSatisfy({ (ScoredTag.minConfidence...ScoredTag.maxConfidence).contains($0.confidence) }) else {
-                throw WorkspaceCatalogError.invalidCollectedEntry(classification.id)
-            }
-        }
     }
 }
 
