@@ -197,7 +197,7 @@ public final class LocalStateFile: @unchecked Sendable {
                     loadedDayFiles["collected/" + relative] = Self.physicalFile(data)
                     let entries = try Self.collectedEntries(from: data)
                     for entry in entries where known.insert(entry.id).inserted {
-                        state.workspaceCatalog.datasets[index].collectedEntries.append(entry)
+                        state.workspaceCatalog.datasets[index].appendObservation(entry)
                     }
                 }
             }

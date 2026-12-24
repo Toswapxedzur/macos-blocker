@@ -137,9 +137,9 @@ public struct VideoClassificationPipeline: Sendable {
             )
         }
         let creatorNames = inputs.map { input in
-            catalog.datasets.lazy.flatMap(\.collectedEntries).first {
-                $0.platformID == platformID && $0.entryID == input.entryID
-            }?.creatorName
+            LocalClassifierCoordinator.collectedEntry(
+                platformID: platformID, entryID: input.entryID, catalog: catalog
+            )?.creatorName
         }
         func request(_ index: Int, _ parts: ClassificationPromptParts) -> LLMClassificationRequest {
             return LLMClassificationRequest(

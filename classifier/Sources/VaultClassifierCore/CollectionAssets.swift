@@ -184,7 +184,49 @@ public struct ClassificationDataset: Codable, Equatable, Sendable, Identifiable 
     public var name: String
     /// Collected public entries are observations only; per-video decisions live
     /// in `WorkspaceCatalog.videoClassifications`.
-    public var collectedEntries: [CollectedPlatformEntry]
+    public var collectedEntries: [CollectedPlatformEntry] {
+        get { entries }
+        set {
+            entries = newValue
+            rebuildPositions()
+        }
+    }
+
+    // Derived, never serialized. Keep the first match in dataset order even
+    // when importing legacy observations with duplicate public identities.
+    private struct EntryKey: Hashable, Sendable {
+        let platformID: String
+        let entryID: String
+    }
+    private var entries: [CollectedPlatformEntry]
+    private var positions: [EntryKey: Int] = [:]
+
+    private mutating func rebuildPositions() {
+        positions = [:]
+        positions.reserveCapacity(entries.count)
+        for (i, entry) in entries.enumerated() { index(entry, at: i) }
+    }
+
+    private mutating func index(_ entry: CollectedPlatformEntry, at offset: Int) {
+        let key = EntryKey(platformID: entry.platformID, entryID: entry.entryID)
+        if positions[key] == nil { positions[key] = offset }
+    }
+
+    mutating func appendObservation(_ entry: CollectedPlatformEntry) {
+        index(entry, at: entries.count)
+        entries.append(entry)
+    }
+
+    mutating func removeObservations(where shouldRemove: (CollectedPlatformEntry) -> Bool) {
+        let before = entries.count
+        entries.removeAll(where: shouldRemove)
+        if entries.count != before { rebuildPositions() }
+    }
+
+    func firstObservation(platformID: String, entryID: String) -> CollectedPlatformEntry? {
+        positions[EntryKey(platformID: platformID, entryID: entryID)].map { entries[$0] }
+    }
+
     public var revision: Int
 
     public init(
@@ -195,14 +237,15 @@ public struct ClassificationDataset: Codable, Equatable, Sendable, Identifiable 
     ) {
         self.id = id
         self.name = name
-        self.collectedEntries = collectedEntries
+        entries = collectedEntries
         self.revision = revision
+        rebuildPositions()
     }
 
     @discardableResult
     public mutating func upsertCollectedEntry(_ entry: CollectedPlatformEntry) -> Bool {
-        if let index = collectedEntries.firstIndex(where: { $0.entryID == entry.entryID && $0.platformID == entry.platformID }) {
-            let existing = collectedEntries[index]
+        if let index = positions[EntryKey(platformID: entry.platformID, entryID: entry.entryID)] {
+            let existing = entries[index]
             var refreshed = entry
             refreshed.firstObservedAtMilliseconds = min(existing.firstObservedAtMilliseconds, entry.firstObservedAtMilliseconds)
             refreshed.lastObservedAtMilliseconds = max(existing.lastObservedAtMilliseconds, entry.lastObservedAtMilliseconds)
@@ -224,10 +267,10 @@ public struct ClassificationDataset: Codable, Equatable, Sendable, Identifiable 
             refreshed.canonicalURL = entry.canonicalURL ?? existing.canonicalURL
             refreshed.sourceIconURL = entry.sourceIconURL ?? existing.sourceIconURL
             refreshed.attributes = existing.attributes.merging(entry.attributes) { _, incoming in incoming }
-            collectedEntries[index] = refreshed
+            entries[index] = refreshed
             return false
         }
-        collectedEntries.append(entry)
+        appendObservation(entry)
         return true
     }
 
@@ -237,14 +280,15 @@ public struct ClassificationDataset: Codable, Equatable, Sendable, Identifiable 
         return incoming.count >= existing.count ? incoming : existing
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, collectedEntries, revision }
+    private enum CodingKeys: String, CodingKey { case id, name, entries = "collectedEntries", revision }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         name = try container.decode(String.self, forKey: .name)
-        collectedEntries = try container.decodeIfPresent([CollectedPlatformEntry].self, forKey: .collectedEntries) ?? []
+        entries = try container.decodeIfPresent([CollectedPlatformEntry].self, forKey: .entries) ?? []
         revision = try container.decodeIfPresent(Int.self, forKey: .revision) ?? 1
+        rebuildPositions()
     }
 }
 /// A reusable per-video decision configuration bound to exact tree and data

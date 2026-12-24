@@ -124,14 +124,15 @@ extension LocalClassifierCoordinator {
         return saved.projection
     }
 
-    static func collectedEntry(
+    public static func collectedEntry(
         platformID: String,
         entryID: String,
         catalog: WorkspaceCatalog
     ) -> CollectedPlatformEntry? {
-        catalog.datasets.lazy.flatMap(\.collectedEntries).first {
-            $0.platformID == platformID && $0.entryID == entryID
+        for dataset in catalog.datasets {
+            if let entry = dataset.firstObservation(platformID: platformID, entryID: entryID) { return entry }
         }
+        return nil
     }
 
 

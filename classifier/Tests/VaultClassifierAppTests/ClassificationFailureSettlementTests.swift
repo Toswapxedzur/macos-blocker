@@ -119,7 +119,7 @@ final class ClassificationFailureSettlementTests: XCTestCase {
         let key = VaultClassifierViewModel.inFlightKey("youtube", good.entryID)
         model.failedCloudClassifications[key] = .init(platform: "youtube", item: good, code: .taggingFailed)
         let candidates = ClassificationFailureStore.CacheCandidates(coordinator)
-        let possible = model.failedCloudClassifications.filter { candidates.mayMatch($0.key, $0.value) }
+        let possible = model.failedCloudClassifications.filter { candidates.mayMatch($0.value) }
         XCTAssertEqual(Set(possible.keys), [key])
         let start = Date()
         model.refreshStoragePublicationStatus()

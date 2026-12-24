@@ -140,16 +140,17 @@ public struct WorkspaceCatalog: Codable, Equatable, Sendable {
         var changed = false
         for index in datasets.indices {
             let before = datasets[index].collectedEntries.count
-            datasets[index].collectedEntries.removeAll { entry in
+            datasets[index].removeObservations { entry in
                 cutoffs[entry.platformID].map { entry.lastObservedAtMilliseconds < $0 } ?? false
             }
-            let counts = Dictionary(grouping: datasets[index].collectedEntries, by: \.platformID).mapValues(\.count)
+            var counts: [String: Int] = [:]
+            for entry in datasets[index].collectedEntries { counts[entry.platformID, default: 0] += 1 }
             for (platformID, count) in counts where count > CollectedPlatformEntry.maximumEntriesPerPlatform {
                 let cutoff = datasets[index].collectedEntries
                     .filter { $0.platformID == platformID }
                     .map(\.lastObservedAtMilliseconds)
                     .sorted(by: >)[CollectedPlatformEntry.maximumEntriesPerPlatform - 1]
-                datasets[index].collectedEntries.removeAll { $0.platformID == platformID && $0.lastObservedAtMilliseconds < cutoff }
+                datasets[index].removeObservations { $0.platformID == platformID && $0.lastObservedAtMilliseconds < cutoff }
             }
             if datasets[index].collectedEntries.count != before { changed = true }
         }
@@ -392,7 +393,7 @@ public struct WorkspaceCatalog: Codable, Equatable, Sendable {
 
         let binding = bindings.remove(at: bindingIndex)
         if let datasetIndex = datasets.firstIndex(where: { $0.id == binding.datasetID }) {
-            datasets[datasetIndex].collectedEntries.removeAll(where: { $0.platformID == platformID })
+            datasets[datasetIndex].removeObservations(where: { $0.platformID == platformID })
         }
         reconcileClassifierTypes()
         return true
@@ -417,7 +418,7 @@ public struct WorkspaceCatalog: Codable, Equatable, Sendable {
     public mutating func clearCollectedEntries(_ platformID: String) -> Bool {
         guard bindings.contains(where: { $0.id == platformID }) else { return false }
         for index in datasets.indices {
-            datasets[index].collectedEntries.removeAll { $0.platformID == platformID }
+            datasets[index].removeObservations { $0.platformID == platformID }
         }
         return true
     }
@@ -431,7 +432,7 @@ public struct WorkspaceCatalog: Codable, Equatable, Sendable {
         let supported = { (platformID: String) in CollectionPlatformRegistry.definition(for: platformID) != nil }
         bindings.removeAll { !supported($0.id) }
         for index in datasets.indices {
-            datasets[index].collectedEntries.removeAll { !supported($0.platformID) }
+            datasets[index].removeObservations { !supported($0.platformID) }
         }
         // Drop trees as soon as their last group or binding is removed.
         let usedTrees = Set(classifierTypes.map(\.treeID) + bindings.map(\.treeID))

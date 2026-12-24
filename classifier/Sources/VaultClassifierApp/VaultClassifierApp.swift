@@ -69,7 +69,7 @@ final class ClassificationFailureStore {
             guard coordinator.hasClassifierTypes(platformID: failure.platform) else { continue }
             let item = failure.item
             let key = VaultClassifierViewModel.inFlightKey(failure.platform, item.entryID)
-            if candidates.mayMatch(key, failure) {
+            if candidates.mayMatch(failure) {
                 let input = item.classificationInput
                 guard coordinator.cachedVideoTags(platformID: failure.platform, entryID: item.entryID,
                     input: input, minimumImageCount: failure.requiredImageCount) == nil else { continue }
@@ -86,26 +86,18 @@ final class ClassificationFailureStore {
     @MainActor
     struct CacheCandidates {
         private let catalog: WorkspaceCatalog
-        private var creatorNames: [String: String] = [:]
-
         init(_ coordinator: LocalClassifierCoordinator) {
             catalog = coordinator.snapshot().workspaceCatalog
-            // Match collectedEntry's first dataset/entry ordering.
-            for dataset in catalog.datasets {
-                for entry in dataset.collectedEntries {
-                    let key = VaultClassifierViewModel.inFlightKey(entry.platformID, entry.entryID)
-                    if creatorNames[key] == nil { creatorNames[key] = entry.creatorName }
-                }
-            }
         }
 
-        func mayMatch(_ key: String, _ failure: FailedCloudClassification) -> Bool {
+        func mayMatch(_ failure: FailedCloudClassification) -> Bool {
             let item = failure.item
             let matches = catalog.classifications(platformID: failure.platform, entryID: item.entryID)
             guard !matches.isEmpty else { return false }
             if matches.contains(where: { $0.source == .humanCorrected }) { return true }
             let fingerprint = CloudClassificationCurrency.input(title: item.title, summary: item.summary,
-                text: item.text, creatorID: item.creatorID, creatorName: creatorNames[key])
+                text: item.text, creatorID: item.creatorID, creatorName: LocalClassifierCoordinator.collectedEntry(
+                    platformID: failure.platform, entryID: item.entryID, catalog: catalog)?.creatorName)
             return matches.contains {
                 CloudClassificationCurrency.matches($0.inputFingerprint, textFingerprint: fingerprint,
                     imageCount: failure.requiredImageCount)
