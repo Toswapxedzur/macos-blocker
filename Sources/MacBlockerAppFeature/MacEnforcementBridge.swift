@@ -70,6 +70,7 @@ public final class MacEnforcementBridge: ObservableObject {
     private var rulePanels: [String: [PanelSnapshot]] = [:]
     private var quarantinedRuleSources: [String: String] = [:]
     private var lastFrontmost: String?
+    private var ruleApps = RuleAppInventory<NSRunningApplication>()
 
     // Notification-driven lifecycle event queue. NSWorkspace notifications
     // push events here; the tick loop drains them.
@@ -209,6 +210,7 @@ public final class MacEnforcementBridge: ObservableObject {
         #if os(macOS)
         timer?.invalidate()
         timer = nil
+        ruleApps = .init()
         lastSampleAt = nil
         overlay.hide()
         panelOverlay.teardown()
@@ -236,6 +238,7 @@ public final class MacEnforcementBridge: ObservableObject {
                       let bundleID = app.bundleIdentifier else { return }
                 let event = AppLifecycleEvent(kind: kind, bundleID: bundleID, name: app.localizedName ?? bundleID)
                 Task { @MainActor [weak self] in
+                    if kind == .launch || kind == .quit { self?.ruleApps.invalidate(app) }
                     self?.pendingLifecycleEvents.append(event)
                 }
             }
@@ -352,7 +355,7 @@ public final class MacEnforcementBridge: ObservableObject {
             // they need not execute user handlers to let a join finish.
             for group in groups where group.groupType == .custom { refreshRuleTime(groupID: group.id) }
         }
-        guard !loadedRuleSources.isEmpty else { return }
+        guard !loadedRuleSources.isEmpty else { ruleApps = .init(); return }
 
         let listening = groups.filter { loadedRuleSources[$0.id] != nil }
         for event in lifecycleEvents {
@@ -360,21 +363,22 @@ public final class MacEnforcementBridge: ObservableObject {
             if event.kind == .focus { data["previousAppId"] = lastFrontmost ?? NSNull() }
             for group in listening { dispatchRule(type: "app", data: data, group: group) }
         }
-        let wantsTick = listening.filter { ruleTypes[$0.id]?.contains("tick") == true }
-        guard everySecond, !wantsTick.isEmpty else { return }
+        let wantsTick = listening.filter { $0.enabled && ruleTypes[$0.id]?.contains("tick") == true }
+        guard !wantsTick.isEmpty else { ruleApps = .init(); return }
+        guard everySecond else { return }
         let tick: [String: Any] = [
             "frontmost": frontApp.map { ["appId": $0.bundleIdentifier ?? "", "name": $0.localizedName ?? ""] as [String: Any] } ?? NSNull(),
             "usageAppId": usageAppID.flatMap { GuardPolicy.canBlock($0) ? $0 : nil } ?? "",
             "elapsedMs": max(0, min(5000, elapsedMs)),
-            "running": Self.runningApps()
+            "running": runningApps()
         ]
         for group in wantsTick { dispatchRule(type: "tick", data: tick, group: group) }
     }
 
     /// Every running app (menu-bar and background ones included): an `.app`
     /// with a bundle id.
-    private static func runningApps() -> [[String: Any]] {
-        NSWorkspace.shared.runningApplications.compactMap { app in
+    private func runningApps() -> [[String: String]] {
+        ruleApps.snapshot(NSWorkspace.shared.runningApplications) { app in
             guard let id = app.bundleIdentifier, app.bundleURL?.pathExtension == "app" else { return nil }
             return ["appId": id, "name": app.localizedName ?? id]
         }
